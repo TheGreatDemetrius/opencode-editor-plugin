@@ -39,7 +39,7 @@ only the global config):
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["C:\\Users\\Zagreus\\Documents\\opencode-editor-plugin"],
+  "plugins": ["\\opencode-editor-plugin"],
 }
 ```
 
