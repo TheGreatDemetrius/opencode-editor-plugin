@@ -31,8 +31,13 @@ const loadingStyle = {
 export function Launcher(props: LauncherProps) {
   const ctx = usePlugin<typeof definition>()
   // Use the app's own "Filter files" wording so the field matches the built-in file picker and follows the UI
-  // language. The plugin key is the fallback if that app key ever moves.
-  const filterLabel = () => ctx.t("ui.sessionReviewV2.filterFiles") || ctx.t("launcher.filter")
+  // language. The plugin key is the fallback if that app key ever moves. A missing key may come back as the key itself
+  // (as the docs describe) or as undefined (as the current host does), so both fall through.
+  const filterLabel = () => {
+    const app = ctx.t("ui.sessionReviewV2.filterFiles")
+
+    return app && app !== "ui.sessionReviewV2.filterFiles" ? app : ctx.t("launcher.filter")
+  }
   const [state, setState] = createSignal<SearchSnapshot>({
     query: "",
     results: [],
