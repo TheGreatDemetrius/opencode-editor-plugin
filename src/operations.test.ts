@@ -300,6 +300,44 @@ describe("saveFile", () => {
     expect(h.state.draft?.saving).toBe(false)
   })
 
+  test("asks again when the file changes after the first conflict check", async () => {
+    const h = harness({
+      draft: { text: "mine", baseline: "old" },
+      file: text("old"),
+      onSync: (call, state) => {
+        if (call === 1) state.file = text("theirs")
+      },
+      onSelect: (state) => {
+        state.file = text("final")
+      },
+      choice: "overwrite",
+    })
+
+    await saveFile(h.target)
+
+    expect(h.selects).toHaveLength(2)
+    expect(h.writes).toEqual(["mine"])
+  })
+
+  test("writes without another prompt when the file reverts before the write", async () => {
+    const h = harness({
+      draft: { text: "mine", baseline: "old" },
+      file: text("old"),
+      onSync: (call, state) => {
+        if (call === 1) state.file = text("theirs")
+      },
+      onSelect: (state) => {
+        state.file = text("old")
+      },
+      choice: "overwrite",
+    })
+
+    await saveFile(h.target)
+
+    expect(h.selects).toHaveLength(1)
+    expect(h.writes).toEqual(["mine"])
+  })
+
   test("keeps the draft when the conflict dialog is cancelled", async () => {
     const h = harness({
       draft: { text: "mine", baseline: "old" },
@@ -366,7 +404,41 @@ describe("saveFile", () => {
 
     expect(h.writes).toEqual(["mine"])
     expect(h.state.draft?.saved).toBeUndefined()
+    expect(h.state.draft?.stale).toBe(false)
     expect(h.state.draft?.refreshError).toBe("refresh failed")
+  })
+
+  test("warns when the disk changes again after the write", async () => {
+    const h = harness({
+      draft: { text: "mine", baseline: "old" },
+      file: text("old"),
+      onSync: (call, state) => {
+        if (call === 2) state.file = text("newer")
+      },
+    })
+
+    await saveFile(h.target)
+
+    expect(h.writes).toEqual(["mine"])
+    expect(h.state.draft?.saved).toBeUndefined()
+    expect(h.state.draft?.stale).toBe(true)
+    expect(h.state.draft?.refreshError).toBeUndefined()
+  })
+
+  test("does not warn when the disk matches the write", async () => {
+    const h = harness({
+      draft: { text: "mine", baseline: "old" },
+      file: text("old"),
+      onSync: (call, state) => {
+        if (call === 2) state.file = text("mine")
+      },
+    })
+
+    await saveFile(h.target)
+
+    expect(h.writes).toEqual(["mine"])
+    expect(h.state.draft?.stale).toBe(false)
+    expect(h.state.draft?.refreshError).toBeUndefined()
   })
 
   test("keeps the newer draft when the user types during the write", async () => {
@@ -513,7 +585,7 @@ describe("reloadFile", () => {
 
   test("clears the encoding confirmation and refresh error", async () => {
     const h = harness({
-      draft: { encodingConfirmed: true, refreshError: "stale" },
+      draft: { encodingConfirmed: true, refreshError: "stale", stale: true },
       file: text("old", "text/plain; charset=iso-8859-1"),
     })
 
@@ -521,6 +593,7 @@ describe("reloadFile", () => {
 
     expect(h.state.draft?.encodingConfirmed).toBeUndefined()
     expect(h.state.draft?.refreshError).toBeUndefined()
+    expect(h.state.draft?.stale).toBe(false)
   })
 
   test("confirms before discarding a dirty draft", async () => {

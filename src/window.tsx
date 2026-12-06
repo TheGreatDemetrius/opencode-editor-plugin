@@ -15,11 +15,13 @@ import { draftKey, type Draft } from "./drafts"
 import { fileName } from "./file"
 import { reloadFile, saveFile } from "./operations"
 import { PanelView } from "./panel-view"
+import { createSaveQueue } from "./save-queue"
 import { decodeFileTab, fileTabId, LAUNCHER } from "./tabs"
 
 export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const [drafts, setDrafts] = createStore<Record<string, Draft>>({})
   const [active, setActive] = createStore<Record<string, string>>({})
+  const saveQueue = createSaveQueue()
 
   const update = (key: string, patch: Partial<Draft>) => {
     setDrafts(
@@ -58,18 +60,21 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
   const save = (session: MountedSession, screen: SessionScreen, tabId: string, path: string) => {
     const root = screen.file.root
+    const queueKey = `${session.key}\n${session.directory}\n${root}\n${path}`
 
-    return saveFile({
-      ...operationTarget(session, screen, tabId, path, root),
-      // Read the controller from the live session: a restart replaces it under the same id.
-      write: async (text) => {
-        await session.server.client.experimental.file.write({
-          location: { directory: root },
-          path,
-          payload: new TextEncoder().encode(text),
-        })
-      },
-    })
+    return saveQueue.run(queueKey, () =>
+      saveFile({
+        ...operationTarget(session, screen, tabId, path, root),
+        // Read the controller from the live session: a restart replaces it under the same id.
+        write: async (text) => {
+          await session.server.client.experimental.file.write({
+            location: { directory: root },
+            path,
+            payload: new TextEncoder().encode(text),
+          })
+        },
+      }),
+    )
   }
 
   const reload = (session: MountedSession, screen: SessionScreen, tabId: string, path: string) =>

@@ -92,7 +92,15 @@ restart. The narrow view keeps its open file while you visit the conversation.
   plugin's own client. The write is location-relative to the workspace root.
 - Before writing, the plugin reloads the file (`sync({ force: true })`) and
   compares it with the draft baseline. A difference opens the overwrite/reload
-  dialog instead of silently losing either side.
+  dialog instead of silently losing either side. After the dialogs, it reads the
+  file once more and repeats the decision if it changed again.
+- Conflict detection is best-effort, not atomic: a write that lands between the
+  final read and the save request is not detected. The write endpoint has no
+  conditional/etag input.
+- Saves for the same session and path are serialized, so two views cannot write
+  the same file concurrently.
+- After a successful write, the plugin reloads and compares the disk content
+  with what it wrote. If they differ, it warns instead of overwriting again.
 - Only paths that resolve inside the workspace are written. Saves are restricted
   to the workspace of the tab that started the save; if the routed session changes
   while a save is in flight, the save is aborted.
@@ -109,6 +117,8 @@ restart. The narrow view keeps its open file while you visit the conversation.
 - UTF-8 output; a file that may not be valid UTF-8 is editable only after a
   save confirmation. Binary files render read-only.
 - No three-way merge. A conflict is resolved by overwriting or reloading.
+  Conflict detection is best-effort; the experimental write endpoint cannot
+  reject an unconditional write.
 - The write endpoint is experimental and bypasses the agent's permission system.
   The plugin gates it to workspace paths and known text files.
 - Requires a server version with the experimental file write endpoint (2.4.x).
@@ -121,6 +131,7 @@ src/
   definition.ts  declarations shared with the setup's types
   window.tsx     setup: panel, commands, menu item, save/reload wiring
   operations.ts  save/reload state machine, testable without Solid
+  save-queue.ts  per-file save serialization
   panel-view.tsx panel content: tabs on wide screens, search+editor on narrow
   editor.tsx     toolbar and textarea
   launcher.tsx   workspace file search

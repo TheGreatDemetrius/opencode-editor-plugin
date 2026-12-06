@@ -21,6 +21,8 @@ export interface Draft {
   error?: string
   /** Set when a save succeeded but the follow-up read failed, so the view may be stale. */
   refreshError?: string
+  /** Set when the disk no longer matches the text just written. */
+  stale?: boolean
 }
 
 export function draftKey(session: MountedSession, tabId: string) {

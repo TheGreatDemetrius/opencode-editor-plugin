@@ -178,6 +178,19 @@ export function Editor(props: EditorProps) {
           </div>
         )}
       </Show>
+      <Show when={draft()?.stale}>
+        <div
+          role="alert"
+          style={{
+            padding: "5px 10px",
+            "font-size": "12px",
+            color: "var(--text-weak)",
+            "border-bottom": "1px solid var(--border-weak-base)",
+          }}
+        >
+          {ctx.t("editor.changedAfterSave")}
+        </div>
+      </Show>
       <Show when={draft()?.error}>
         {(error) => (
           <div
