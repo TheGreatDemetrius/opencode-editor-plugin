@@ -387,7 +387,7 @@ export function Editor(props: EditorProps) {
             aria-label={ctx.t("editor.label")}
             spellcheck={false}
             autocomplete="off"
-            wrap="off"
+            wrap="soft"
             style={{
               flex: 1,
               "min-height": 0,
@@ -404,7 +404,8 @@ export function Editor(props: EditorProps) {
               "font-weight": 440,
               "line-height": "20px",
               "tab-size": 2,
-              "white-space": "pre",
+              "white-space": "pre-wrap",
+              "overflow-wrap": "anywhere",
               overflow: "auto",
               "box-sizing": "border-box",
             }}

@@ -5,6 +5,7 @@ import {
   MenuItem,
   Panel,
   type ConfirmOptions,
+  type IconName,
   type MountedSession,
   type PanelTab,
   type Plugin,
@@ -171,9 +172,17 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
     if (!session) return
 
-    // Wide screens keep the launcher as a normal tab, so opening a file never replaces it. Narrow screens still
-    // use the preview placement, which switches the region to the panel's mobile file picker.
-    ctx.layout.open(`${ctx.id}:${LAUNCHER}`, session, ctx.layout.narrow() ? { tab: "preview" } : { tab: "select" })
+    // A transient launcher: the next preview replaces it, so the panel closes once its last file does. Narrow
+    // screens store no launcher and switch to the panel's mobile file picker instead.
+    if (ctx.layout.narrow()) {
+      ctx.layout.open(`${ctx.id}:${LAUNCHER}`, session, { tab: "preview" })
+
+      if (!ctx.layout.side.opened(session)) ctx.layout.side.toggle(session)
+
+      return
+    }
+
+    ctx.layout.open(`${ctx.id}:${LAUNCHER}`, session, { tab: "select" })
   }
 
   // A preview tab is replaced by the next pick. The first edit keeps it, as an editor's dirty buffer would be.
@@ -183,10 +192,11 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
   const fileTabs = createTabCache<PanelTab>()
 
-  // The pencil marks a tab as editable; the padding keeps it off the tab's text and edges.
-  const tabPencil = () => (
+  // The pencil marks a tab as editable, and turns solid while the tab has unsaved changes; the padding keeps it off the
+  // tab's text and edges.
+  const tabPencil = (name: IconName = "pencil-line") => (
     <span aria-hidden="true" style={{ display: "inline-flex", "flex-shrink": 0, padding: "0 1px" }}>
-      <ctx.ui.Icon name="pencil-line" size="normal" />
+      <ctx.ui.Icon name={name} size="normal" />
     </span>
   )
 
@@ -219,11 +229,13 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
         return (
           <span style={{ display: "inline-flex", "align-items": "center", gap: "4px", "min-width": 0 }}>
-            {tabPencil()}
-            <Show when={dirty()}>
-              <span aria-hidden="true">●</span>
+            <Show when={dirty()} fallback={tabPencil()}>
+              {tabPencil(ctx.icons.pencilFilled)}
             </Show>
-            <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>
+            <span
+              classList={{ italic: state.preview, "line-through": missing }}
+              style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}
+            >
               {fileName(path)}
             </span>
           </span>
@@ -231,6 +243,8 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
       },
       file: path,
       group: GROUP,
+      // A gone selection falls back to the first file tab, as the built-in file panel does.
+      fallback: true,
       closable: "compact",
     }
 
@@ -255,13 +269,16 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
       )
     },
     group: GROUP,
+    transient: true,
+    draggable: false,
     closable: "compact",
   }
 
   ctx.add(Panel, {
     id: "editor",
     region: "side",
-    width: 640,
+    // No `width`: the panel shares the side region's conversation width, so switching to it from another tab (such
+    // as the built-in file view) does not resize the panel.
     mobile: {
       get title() {
         return ctx.t("panel.title")
@@ -354,7 +371,7 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     title: ctx.t("command.open"),
     description: ctx.t("command.open.description"),
     group: ctx.t("command.category"),
-    bind: "mod+shift+e",
+    bind: "mod+alt+e",
     enabled: !!ctx.sessions.current(),
     run: openLauncher,
   }))

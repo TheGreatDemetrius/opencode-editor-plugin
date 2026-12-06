@@ -5,7 +5,7 @@ Edit workspace files in an editable tab in OpenCode Desktop.
 A third-party GUI plugin for the experimental `@opencode/plugin/gui` API.
 It adds a side panel with:
 
-- **Edit file** (`Mod+Shift+E`) and a session panel menu item.
+- **Edit file** (`Mod+Alt+E`) and a session panel menu item.
 - Debounced workspace file search with a pending state, so `Enter` never opens
   a result from an old query.
 - A plain monospace editor with save, reload, unsaved indicators, and
@@ -48,14 +48,15 @@ Extensions > Plugins lists the plugin and can turn its GUI off.
 
 ## 🚀 Use
 
-1. Open a session, then press `Mod+Shift+E` or choose **Edit file** from the
+1. Open a session, then press `Mod+Alt+E` or choose **Edit file** from the
    side panel's `+` menu.
 2. Pick a workspace file from the file list. Search shows **Searching…** until
    the current query finishes.
 3. Edit; **Save** / `Mod+S` writes the file, **Reload** discards the draft after
    confirming. The two cannot overlap.
-4. A dot on a tab means an unsaved draft. Closing the tab keeps the draft and
-   shows a toast; reopening restores it.
+4. An outlined pencil on a tab means a saved file; a filled pencil means an
+   unsaved draft. Closing the tab keeps the draft and shows a toast; reopening
+   restores it.
 5. If the file changed on disk, **Save** offers overwrite or reload.
 6. The first save of a file that may not be valid UTF-8 asks for confirmation;
    it is written back as UTF-8.
@@ -68,6 +69,12 @@ position are kept. The sidebar button in the editor toolbar shows or hides the
 list; drag the divider to resize it, and double-click the divider to restore its
 default width. On a narrow window the panel keeps the search-and-edit flow: the
 file list opens a file, and the editor has a search button to go back.
+
+The **Edit file** tab is a transient launcher, as in the built-in file view: it
+is not draggable, the next file you pick replaces it, and closing the last file
+tab closes the panel. Closing the active file tab selects the first remaining
+file tab. A preview file tab is italic until the first edit keeps it; a file
+that no longer exists is struck through.
 
 `Tab` inserts the detected indent (a tab or two spaces). `Escape` leaves the
 editor. The first edit makes the tab permanent; before that, the next file you
@@ -96,8 +103,8 @@ pick replaces it.
   round-trip.
 - **Limitations**: plain textarea (no syntax highlighting, LSP, or multi-cursor),
   no three-way merge, and no cancellable dirty-close prompt — the host closes
-  the tab first, so the draft is kept with a toast. The experimental write
-  endpoint bypasses agent permissions. Requires a 2.4.x server.
+  the tab first, so closing keeps the draft and shows a toast. The experimental
+  write endpoint bypasses agent permissions. Requires a 2.4.x server.
 
 ## 🗂️ Layout
 
