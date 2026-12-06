@@ -154,7 +154,7 @@ export function Editor(props: EditorProps) {
           display: "flex",
           "align-items": "center",
           gap: "10px",
-          padding: "6px 10px",
+          padding: "10px 12px",
           "border-bottom": "1px solid var(--border-weak-base)",
           "flex-shrink": 0,
         }}
@@ -168,7 +168,7 @@ export function Editor(props: EditorProps) {
                 icon="sidebar"
                 label={props.sidebarOpened ? ctx.t("editor.hideFiles") : ctx.t("editor.showFiles")}
                 pressed={props.sidebarOpened}
-                size="normal"
+                size="large"
                 onClick={() => onToggleSidebar()()}
               />
             </ctx.ui.Tooltip>
@@ -183,8 +183,9 @@ export function Editor(props: EditorProps) {
             "text-overflow": "ellipsis",
             "white-space": "nowrap",
             "font-family": "var(--font-family-mono)",
-            "font-size": "12px",
-            "line-height": "16px",
+            "font-size": "13px",
+            "font-weight": 530,
+            "line-height": "18px",
             color: "var(--text-weak)",
           }}
         >
@@ -196,7 +197,7 @@ export function Editor(props: EditorProps) {
               <ctx.ui.IconButton
                 icon="magnifying-glass"
                 label={ctx.t("editor.openAnother")}
-                size="normal"
+                size="large"
                 onClick={() => openAnother()()}
               />
             </ctx.ui.Tooltip>
@@ -206,7 +207,7 @@ export function Editor(props: EditorProps) {
           <ctx.ui.IconButton
             icon="outline-rotate-clockwise"
             label={ctx.t("editor.reload")}
-            size="normal"
+            size="large"
             disabled={busy() || status() === "loading" || offline()}
             onClick={reloadNow}
           />
@@ -215,7 +216,7 @@ export function Editor(props: EditorProps) {
           <ctx.ui.IconButton
             icon="check"
             label={ctx.t("editor.save")}
-            size="normal"
+            size="large"
             busy={saving()}
             disabled={!dirty() || busy() || status() !== "ready" || outside() || offline()}
             onClick={saveNow}

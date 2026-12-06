@@ -38,7 +38,7 @@ const toolbarStyle = {
   display: "flex",
   "align-items": "center",
   gap: "10px",
-  padding: "6px 10px",
+  padding: "10px 12px",
   "border-bottom": "1px solid var(--border-weak-base)",
   "flex-shrink": 0,
 } as const
@@ -191,7 +191,7 @@ export function PanelView(props: PanelViewProps) {
         icon="sidebar"
         label={panel.sidebar.opened() ? ctx.t("editor.hideFiles") : ctx.t("editor.showFiles")}
         pressed={panel.sidebar.opened()}
-        size="normal"
+        size="large"
         onClick={() => panel.sidebar.toggle()}
       />
     </ctx.ui.Tooltip>
@@ -204,7 +204,7 @@ export function PanelView(props: PanelViewProps) {
     >
       <div style={toolbarStyle}>
         {toggleSidebar()}
-        <span style={{ flex: 1, "min-width": 0, "font-size": "12px", color: "var(--text-weak)" }}>
+        <span style={{ flex: 1, "min-width": 0, "font-size": "13px", "font-weight": 500, color: "var(--text-weak)" }}>
           {ctx.t("panel.title")}
         </span>
       </div>
