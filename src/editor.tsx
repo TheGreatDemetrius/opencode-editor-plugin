@@ -353,10 +353,18 @@ export function Editor(props: EditorProps) {
             value={text()}
             onInput={(event) => input(event.currentTarget.value)}
             onKeyDown={(event) => {
-              // The command is disabled on narrow screens, where the editor lives in the panel's mobile view.
-              if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "s") {
+              if (
+                (event.metaKey || event.ctrlKey) &&
+                !event.shiftKey &&
+                !event.altKey &&
+                event.key.toLowerCase() === "s"
+              ) {
                 event.preventDefault()
-                saveNow()
+
+                // In the wide layout the registered `mod+s` command already ran in the capture phase, before this
+                // handler; saving here as well would queue a second save. The command is disabled on narrow screens,
+                // where the editor lives in the panel's mobile view, so this handler saves there.
+                if (ctx.layout.narrow()) saveNow()
                 return
               }
 
