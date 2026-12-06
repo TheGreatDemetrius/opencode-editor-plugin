@@ -23,6 +23,8 @@ export interface Draft {
   saved?: string
   /** On-disk line-ending style to restore when writing. */
   lineEnding?: LineEnding
+  /** Set when the user chose to load a file past the large-file gate in this tab. */
+  loadAnyway?: boolean
   saving?: boolean
   reloading?: boolean
   /** Token of the latest save or reload, so a late result cannot clear a newer draft. */

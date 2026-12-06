@@ -1,4 +1,4 @@
-import { createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
+import { createMemo, onCleanup, onMount, Show } from "solid-js"
 import { usePlugin, type MountedSession, type SessionScreen } from "@opencode/plugin/gui"
 import type { definition } from "./definition"
 import { draftKey, type Draft, type DraftErrorAction } from "./drafts"
@@ -35,17 +35,19 @@ export interface EditorProps {
 
 type Status = "loading" | "ready" | "missing" | "binary" | "error"
 
+const isSaveShortcut = (event: KeyboardEvent) =>
+  (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "s"
+
 export function Editor(props: EditorProps) {
   const ctx = usePlugin<typeof definition>()
   const key = createMemo(() => draftKey(props.session(), props.tabId))
   const state = () => props.screen.file.get(props.path)
   const draft = () => props.drafts[key()]
-  const [loadAnyway, setLoadAnyway] = createSignal(false)
   const disk = createMemo(() => normalizeNewlines(textOf(state()?.content) ?? ""))
   const text = createMemo(() => draft()?.text ?? draft()?.saved ?? disk())
   const baseline = createMemo(() => draft()?.baseline ?? draft()?.saved ?? disk())
   const dirty = createMemo(() => draft()?.text !== undefined && draft()?.text !== baseline())
-  const large = createMemo(() => tooLargeToLoad(state()?.content, loadAnyway()))
+  const large = createMemo(() => tooLargeToLoad(state()?.content, draft()?.loadAnyway === true))
   const saving = () => draft()?.saving === true
   const reloading = () => draft()?.reloading === true
   const busy = () => saving() || reloading()
@@ -336,7 +338,7 @@ export function Editor(props: EditorProps) {
               <div>
                 {ctx.t("editor.largeFile")} {formatSize(state()?.content)}
               </div>
-              <ctx.ui.Button size="small" onClick={() => setLoadAnyway(true)}>
+              <ctx.ui.Button size="small" onClick={() => props.update(key(), { loadAnyway: true })}>
                 {ctx.t("editor.largeFile.load")}
               </ctx.ui.Button>
             </div>
@@ -353,18 +355,15 @@ export function Editor(props: EditorProps) {
             value={text()}
             onInput={(event) => input(event.currentTarget.value)}
             onKeyDown={(event) => {
-              if (
-                (event.metaKey || event.ctrlKey) &&
-                !event.shiftKey &&
-                !event.altKey &&
-                event.key.toLowerCase() === "s"
-              ) {
-                event.preventDefault()
+              // Let the IME finish its composition; Escape and Tab belong to it, not to the editor.
+              if (event.isComposing) return
 
-                // In the wide layout the registered `mod+s` command already ran in the capture phase, before this
-                // handler; saving here as well would queue a second save. The command is disabled on narrow screens,
-                // where the editor lives in the panel's mobile view, so this handler saves there.
-                if (ctx.layout.narrow()) saveNow()
+              if (isSaveShortcut(event)) {
+                // The registered `mod+s` command runs in the capture phase and calls preventDefault when it saves.
+                // When it is disabled (no active file tab, a hidden tab, or the narrow layout) it leaves the event
+                // untouched, so save from the editor instead of swallowing the shortcut.
+                if (!event.defaultPrevented) saveNow()
+                event.preventDefault()
                 return
               }
 
