@@ -54,6 +54,14 @@ export function isDirtyDraft(draft: Draft | undefined, disk = "") {
   return draft?.text !== undefined && draft.text !== (draft.baseline ?? draft.saved ?? disk)
 }
 
+/**
+ * Whether a save or reload still owns the draft. Its text may be empty for a moment (a save clears it before the
+ * follow-up read), so it must survive a sweep or eviction until the operation finishes updating it.
+ */
+export function isBusyDraft(draft: Draft | undefined) {
+  return draft?.saving === true || draft?.reloading === true
+}
+
 /** Approximate memory a draft retains, in UTF-16 bytes. */
 export function draftSize(draft: Draft) {
   return ((draft.text?.length ?? 0) + (draft.baseline?.length ?? 0) + (draft.saved?.length ?? 0)) * 2
@@ -76,8 +84,9 @@ export interface DraftEvictionPlan {
 }
 
 /**
- * Chooses which retained drafts to evict to stay under the caps. Clean drafts go first, oldest first. Dirty drafts are
- * never evicted: if only dirty drafts remain, `blocked` reports it instead so the caller can warn.
+ * Chooses which retained drafts to evict to stay under the caps. Clean drafts go first, oldest first. Dirty drafts and
+ * drafts with a save or reload in flight are never evicted: if only those remain, `blocked` reports it instead so the
+ * caller can warn.
  */
 export function planDraftEviction(
   entries: readonly DraftEntry[],
@@ -94,16 +103,16 @@ export function planDraftEviction(
 
   const candidates = entries
     .filter((entry) => !entry.protected)
-    .map((entry) => ({ entry, dirty: isDirtyDraft(entry.draft) }))
+    .map((entry) => ({ entry, keep: isDirtyDraft(entry.draft) || isBusyDraft(entry.draft) }))
     .sort((a, b) => {
-      if (a.dirty !== b.dirty) return a.dirty ? 1 : -1
+      if (a.keep !== b.keep) return a.keep ? 1 : -1
 
       return (a.entry.draft.updated ?? 0) - (b.entry.draft.updated ?? 0)
     })
 
-  for (const { entry, dirty } of candidates) {
+  for (const { entry, keep } of candidates) {
     if (files <= maxFiles && size <= maxSize) break
-    if (dirty) break
+    if (keep) break
 
     evict.push(entry.key)
     files -= 1
@@ -120,14 +129,15 @@ export interface DraftSessionScope {
 
 /**
  * Finds clean drafts whose session closed or whose workspace directory moved. `key` is `draftKey`'s output, so the
- * session key and directory can be read back using the open sessions. Dirty drafts are always kept.
+ * session key and directory can be read back using the open sessions. Dirty drafts, and drafts with a save or reload in
+ * flight, are always kept.
  */
 export function staleDraftKeys(entries: readonly DraftEntry[], sessions: readonly DraftSessionScope[]) {
   if (sessions.length === 0) return []
 
   return entries
     .filter(({ key, draft }) => {
-      if (isDirtyDraft(draft)) return false
+      if (isDirtyDraft(draft) || isBusyDraft(draft)) return false
 
       const session = sessions.find((candidate) => key.startsWith(`${candidate.key}\n`))
 

@@ -4,6 +4,7 @@ import {
   activeKey,
   draftKey,
   draftSize,
+  isBusyDraft,
   isDirtyDraft,
   planDraftEviction,
   staleDraftKeys,
@@ -64,6 +65,19 @@ describe("isDirtyDraft", () => {
   test("compares with the disk when there is no baseline", () => {
     expect(isDirtyDraft({ text: "same" }, "same")).toBe(false)
     expect(isDirtyDraft({ text: "mine" }, "old")).toBe(true)
+  })
+})
+
+describe("isBusyDraft", () => {
+  test("is busy while saving or reloading", () => {
+    expect(isBusyDraft({ saving: true })).toBe(true)
+    expect(isBusyDraft({ reloading: true })).toBe(true)
+  })
+
+  test("is idle otherwise", () => {
+    expect(isBusyDraft(undefined)).toBe(false)
+    expect(isBusyDraft({})).toBe(false)
+    expect(isBusyDraft({ text: "mine", baseline: "old" })).toBe(false)
   })
 })
 
@@ -140,6 +154,30 @@ describe("planDraftEviction", () => {
     expect(plan).toEqual({ evict: ["clean"], blocked: true })
   })
 
+  test("keeps a clean draft whose save is in flight", () => {
+    const plan = planDraftEviction(
+      [
+        { key: "busy", draft: { saved: "text", saving: true, updated: 1 } },
+        { key: "clean", draft: { updated: 2 } },
+      ],
+      { maxFiles: 1 },
+    )
+
+    expect(plan).toEqual({ evict: ["clean"], blocked: false })
+  })
+
+  test("reports the cap when only in-flight drafts remain", () => {
+    const plan = planDraftEviction(
+      [
+        { key: "saving", draft: { saved: "text", saving: true, updated: 1 } },
+        { key: "reloading", draft: { reloading: true, updated: 2 } },
+      ],
+      { maxFiles: 1 },
+    )
+
+    expect(plan).toEqual({ evict: [], blocked: true })
+  })
+
   test("evicts clean drafts until the size cap is met", () => {
     const plan = planDraftEviction(
       [
@@ -181,6 +219,18 @@ describe("staleDraftKeys", () => {
 
   test("keeps dirty drafts when the session moved directories", () => {
     const draft = { text: "mine", baseline: "old" }
+
+    expect(staleDraftKeys([{ key: key("/old"), draft }], [{ key: open.key, directory: "/new" }])).toEqual([])
+  })
+
+  test("keeps a saving draft of a closed session", () => {
+    const draft = { saved: "mine", saving: true }
+
+    expect(staleDraftKeys([{ key: key("/work"), draft }], [{ key: "other", directory: "/work" }])).toEqual([])
+  })
+
+  test("keeps a reloading draft when the session moved directories", () => {
+    const draft = { reloading: true }
 
     expect(staleDraftKeys([{ key: key("/old"), draft }], [{ key: open.key, directory: "/new" }])).toEqual([])
   })
