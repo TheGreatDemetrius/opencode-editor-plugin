@@ -1,5 +1,5 @@
 import type { ConfirmOptions, FileContent, SelectOptions } from "@opencode/plugin/gui"
-import type { Draft } from "./drafts"
+import type { Draft, DraftErrorAction } from "./drafts"
 import { applyLineEnding, detectLineEnding, encodingRisk, normalizeNewlines, textOf } from "./file"
 
 /** The parts of a file state the save and reload flows read. */
@@ -41,6 +41,13 @@ export type ReloadContext = OperationBase
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
+const errorOf = (action: DraftErrorAction, message: string) => ({ action, message })
+
+// Tokens order operations per draft; a late result only writes when it still owns the draft.
+let nextOperation = 0
+
+const owns = (ctx: OperationBase, operation: number) => ctx.draft()?.operation === operation
+
 const chooseConflict = (ctx: OperationBase) =>
   ctx.select<"overwrite" | "reload">({
     title: ctx.t("editor.conflict.title"),
@@ -61,14 +68,14 @@ const chooseConflict = (ctx: OperationBase) =>
 export async function saveFile(ctx: SaveContext): Promise<void> {
   const draft = ctx.draft()
 
-  if (draft?.saving || ctx.outside() || !ctx.online()) return
+  if (draft?.saving || draft?.reloading || ctx.outside() || !ctx.online()) return
   if (draft?.text === undefined) return
 
   const initialState = ctx.file()
   const rawDisk = textOf(initialState?.content)
 
   if (rawDisk === undefined) {
-    ctx.update({ error: initialState?.error ?? ctx.t("editor.error") })
+    ctx.update({ error: errorOf("load", initialState?.error ?? ctx.t("editor.error")) })
     return
   }
 
@@ -87,7 +94,15 @@ export async function saveFile(ctx: SaveContext): Promise<void> {
     return
   }
 
-  ctx.update({ saving: true, error: undefined, refreshError: undefined, stale: false })
+  const operation = ++nextOperation
+
+  ctx.update({
+    saving: true,
+    operation,
+    error: undefined,
+    refreshError: undefined,
+    stale: false,
+  })
 
   let lineEnding = draft.lineEnding ?? detectLineEnding(rawDisk)
 
@@ -102,17 +117,17 @@ export async function saveFile(ctx: SaveContext): Promise<void> {
     const latestState = ctx.file()
 
     if (latestState?.notFound) {
-      ctx.update({ saving: false, error: ctx.t("editor.missing") })
+      ctx.update({ saving: false, error: errorOf("save", ctx.t("editor.missing")) })
       return
     }
 
     if (latestState?.error) {
-      ctx.update({ saving: false, error: latestState.error })
+      ctx.update({ saving: false, error: errorOf("save", latestState.error) })
       return
     }
 
     if (latestState?.content?.type !== "text") {
-      ctx.update({ saving: false, error: ctx.t("editor.binary") })
+      ctx.update({ saving: false, error: errorOf("save", ctx.t("editor.binary")) })
       return
     }
 
@@ -184,17 +199,17 @@ export async function saveFile(ctx: SaveContext): Promise<void> {
       const finalState = ctx.file()
 
       if (finalState?.notFound) {
-        ctx.update({ saving: false, error: ctx.t("editor.missing") })
+        ctx.update({ saving: false, error: errorOf("save", ctx.t("editor.missing")) })
         return
       }
 
       if (finalState?.error) {
-        ctx.update({ saving: false, error: finalState.error })
+        ctx.update({ saving: false, error: errorOf("save", finalState.error) })
         return
       }
 
       if (finalState?.content?.type !== "text") {
-        ctx.update({ saving: false, error: ctx.t("editor.binary") })
+        ctx.update({ saving: false, error: errorOf("save", ctx.t("editor.binary")) })
         return
       }
 
@@ -218,11 +233,12 @@ export async function saveFile(ctx: SaveContext): Promise<void> {
       break
     }
 
+    if (!owns(ctx, operation)) return
+
     const current = ctx.draft()
 
     if (current?.text === text) {
       ctx.update({
-        saving: false,
         text: undefined,
         baseline: undefined,
         saved: text,
@@ -232,7 +248,6 @@ export async function saveFile(ctx: SaveContext): Promise<void> {
     } else {
       // The user typed while the write was running: keep the newer draft.
       ctx.update({
-        saving: false,
         baseline: text,
         saved: undefined,
         lineEnding,
@@ -241,22 +256,26 @@ export async function saveFile(ctx: SaveContext): Promise<void> {
     }
 
     if (!ctx.stillHere()) {
-      ctx.update({ saved: undefined })
+      ctx.update({ saved: undefined, saving: false })
       return
     }
 
     try {
       await ctx.sync({ force: true, silent: true })
 
+      if (!owns(ctx, operation)) return
+
       const afterRaw = textOf(ctx.file()?.content)
       const stale = afterRaw === undefined || normalizeNewlines(afterRaw) !== text
 
-      ctx.update({ saved: undefined, refreshError: undefined, stale })
+      ctx.update({ saved: undefined, saving: false, refreshError: undefined, stale })
     } catch (error) {
-      ctx.update({ saved: undefined, refreshError: messageOf(error), stale: false })
+      if (!owns(ctx, operation)) return
+
+      ctx.update({ saved: undefined, saving: false, refreshError: messageOf(error), stale: false })
     }
   } catch (error) {
-    ctx.update({ saving: false, error: messageOf(error) })
+    ctx.update({ saving: false, error: errorOf("save", messageOf(error)) })
   }
 }
 
@@ -265,25 +284,29 @@ export async function reloadFile(ctx: ReloadContext): Promise<void> {
   const before = draft?.text
   const disk = textOf(ctx.file()?.content)
 
-  if (draft?.saving) return
+  if (draft?.saving || draft?.reloading) return
 
-  if (before !== undefined && before !== (draft?.baseline ?? disk ?? "")) {
-    const confirmed = await ctx.confirm({
-      title: ctx.t("editor.discard.title"),
-      description: ctx.t("editor.discard.description"),
-      confirm: ctx.t("editor.discard.confirm"),
-      danger: true,
-    })
+  const operation = ++nextOperation
 
-    if (!confirmed) return
-  }
-
-  ctx.update({ error: undefined, refreshError: undefined, stale: false })
+  ctx.update({ reloading: true, operation })
 
   try {
+    if (before !== undefined && before !== (draft?.baseline ?? disk ?? "")) {
+      const confirmed = await ctx.confirm({
+        title: ctx.t("editor.discard.title"),
+        description: ctx.t("editor.discard.description"),
+        confirm: ctx.t("editor.discard.confirm"),
+        danger: true,
+      })
+
+      if (!confirmed || !ctx.stillHere() || !owns(ctx, operation)) return
+    }
+
+    ctx.update({ error: undefined, refreshError: undefined, stale: false })
+
     await ctx.sync({ force: true, silent: true })
 
-    if (!ctx.stillHere()) return
+    if (!ctx.stillHere() || !owns(ctx, operation)) return
 
     const current = ctx.draft()
 
@@ -300,6 +323,8 @@ export async function reloadFile(ctx: ReloadContext): Promise<void> {
       })
     }
   } catch (error) {
-    ctx.update({ error: messageOf(error) })
+    if (owns(ctx, operation)) ctx.update({ error: errorOf("reload", messageOf(error)) })
+  } finally {
+    if (owns(ctx, operation)) ctx.update({ reloading: false })
   }
 }

@@ -63,14 +63,74 @@ export function encodingRisk(text: string, mimeType?: string) {
   return !["utf-8", "utf8", "us-ascii", "ascii"].includes(charset)
 }
 
-export function detectIndent(text: string): "\t" | "  " {
-  for (const line of text.split("\n")) {
-    const match = line.match(/^[ \t]+/)
+const indentStyle = (indent: string): "\t" | "  " => (indent.includes("\t") ? "\t" : "  ")
 
-    if (match) return match[0].startsWith("\t") ? "\t" : "  "
+/**
+ * Infers the file's indent style from its indented lines. Comment-continuation lines (`* ...`) and whitespace-only
+ * lines carry alignment rather than indentation, so they are skipped. Code-looking lines decide when there are any;
+ * otherwise every indented line votes, and the majority wins. A file with no usable line uses two spaces.
+ */
+export function detectIndent(text: string): "\t" | "  " {
+  const code = { tab: 0, space: 0 }
+  const all = { tab: 0, space: 0 }
+
+  for (const line of text.split("\n")) {
+    const match = /^[ \t]+/.exec(line)
+
+    if (!match) continue
+
+    const rest = line.slice(match[0].length).trimStart()
+
+    if (!rest) continue
+    if (/^\*/.test(rest)) continue
+
+    const style = indentStyle(match[0])
+
+    all[style === "\t" ? "tab" : "space"] += 1
+
+    if (/^(\/\/|\/\*|\*\/)/.test(rest)) continue
+
+    code[style === "\t" ? "tab" : "space"] += 1
   }
 
-  return "  "
+  const tally = code.tab + code.space > 0 ? code : all
+
+  return tally.tab > tally.space ? "\t" : "  "
+}
+
+/** The size above which the editor asks before loading a text file into the textarea. */
+export const LARGE_FILE_THRESHOLD = 200_000
+
+export function fileSize(content: FileContent | undefined) {
+  if (!content) return undefined
+  if (content.size !== undefined) return content.size
+
+  return content.content.length
+}
+
+export function isLargeFile(content: FileContent | undefined, threshold = LARGE_FILE_THRESHOLD) {
+  const size = fileSize(content)
+
+  return size !== undefined && size > threshold
+}
+
+/** Whether the editor withholds a large file until the user asks for it. */
+export function tooLargeToLoad(
+  content: FileContent | undefined,
+  loadAnyway: boolean,
+  threshold = LARGE_FILE_THRESHOLD,
+) {
+  return !loadAnyway && isLargeFile(content, threshold)
+}
+
+export function formatSize(content: FileContent | undefined) {
+  const size = fileSize(content)
+
+  if (size === undefined) return ""
+  if (size >= 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(1)} MB`
+  if (size >= 1024) return `${Math.ceil(size / 1024)} KB`
+
+  return `${size} B`
 }
 
 export function fileName(path: string) {

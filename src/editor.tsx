@@ -1,8 +1,8 @@
-import { createMemo, onMount, Show } from "solid-js"
+import { createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { usePlugin, type MountedSession, type SessionScreen } from "@opencode/plugin/gui"
 import type { definition } from "./definition"
-import { draftKey, type Draft } from "./drafts"
-import { textOf, normalizeNewlines, detectLineEnding, detectIndent } from "./file"
+import { draftKey, type Draft, type DraftErrorAction } from "./drafts"
+import { detectIndent, detectLineEnding, formatSize, normalizeNewlines, textOf, tooLargeToLoad } from "./file"
 
 export interface EditorProps {
   session: () => MountedSession
@@ -13,6 +13,8 @@ export interface EditorProps {
   update: (key: string, patch: Partial<Draft>) => void
   save: (session: MountedSession, screen: SessionScreen, tabId: string, path: string) => Promise<void>
   reload: (session: MountedSession, screen: SessionScreen, tabId: string, path: string) => Promise<void>
+  /** Retains the file watch while this view is mounted, returning the release. */
+  watch: (session: MountedSession, screen: SessionScreen, tabId: string, path: string) => () => void
   /** Makes the tab permanent when the user first edits it, so the next preview does not replace their work. */
   pin?: () => void
   /** Shown in the toolbar on narrow screens, where the file picker lives in this view rather than a tab. */
@@ -26,11 +28,16 @@ export function Editor(props: EditorProps) {
   const key = createMemo(() => draftKey(props.session(), props.tabId))
   const state = () => props.screen.file.get(props.path)
   const draft = () => props.drafts[key()]
-  const disk = () => normalizeNewlines(textOf(state()?.content) ?? "")
-  const text = () => draft()?.text ?? draft()?.saved ?? disk() ?? ""
-  const baseline = () => draft()?.baseline ?? draft()?.saved ?? disk() ?? ""
-  const dirty = () => draft()?.text !== undefined && draft()?.text !== baseline()
+  const [loadAnyway, setLoadAnyway] = createSignal(false)
+  const disk = createMemo(() => normalizeNewlines(textOf(state()?.content) ?? ""))
+  const text = createMemo(() => draft()?.text ?? draft()?.saved ?? disk())
+  const baseline = createMemo(() => draft()?.baseline ?? draft()?.saved ?? disk())
+  const dirty = createMemo(() => draft()?.text !== undefined && draft()?.text !== baseline())
+  const large = createMemo(() => tooLargeToLoad(state()?.content, loadAnyway()))
   const saving = () => draft()?.saving === true
+  const reloading = () => draft()?.reloading === true
+  const busy = () => saving() || reloading()
+  const indent = createMemo(() => detectIndent(textOf(state()?.content) ?? ""))
   const outside = () => props.screen.file.absolute(props.path)
   const offline = () => {
     const server = props.session().server
@@ -52,9 +59,20 @@ export function Editor(props: EditorProps) {
     if (outside()) return ctx.t("editor.outside")
     if (status() === "missing") return ctx.t("editor.missing")
     if (status() === "binary") return ctx.t("editor.binary")
-    if (status() === "error") return state()?.error ?? ctx.t("editor.error")
+    if (status() === "error") {
+      const error = state()?.error
+
+      return error ? `${ctx.t("editor.loadFailed")} ${error}` : ctx.t("editor.loadFailed")
+    }
 
     return ctx.t("editor.loading")
+  }
+
+  const errorLabel = (action: DraftErrorAction) => {
+    if (action === "load") return ctx.t("editor.loadFailed")
+    if (action === "reload") return ctx.t("editor.reloadFailed")
+
+    return ctx.t("editor.saveFailed")
   }
 
   let pinned = false
@@ -68,7 +86,7 @@ export function Editor(props: EditorProps) {
 
   const input = (value: string) => {
     const current = draft()
-    const base = current?.baseline ?? current?.saved ?? disk() ?? ""
+    const base = current?.baseline ?? current?.saved ?? disk()
     const clean = value === base
     const lineEnding = current?.lineEnding ?? detectLineEnding(textOf(state()?.content) ?? "")
 
@@ -91,9 +109,16 @@ export function Editor(props: EditorProps) {
     void props.reload(props.session(), props.screen, props.tabId, props.path)
   }
 
+  let releaseWatch: (() => void) | undefined
+
   onMount(() => {
-    if (!outside()) void props.screen.file.sync(props.path, { silent: true })
+    if (!outside()) releaseWatch = props.watch(props.session(), props.screen, props.tabId, props.path)
     if (dirty()) ensurePinned()
+  })
+
+  onCleanup(() => {
+    releaseWatch?.()
+    releaseWatch = undefined
   })
 
   return (
@@ -146,13 +171,13 @@ export function Editor(props: EditorProps) {
           icon="outline-rotate-clockwise"
           label={ctx.t("editor.reload")}
           size="small"
-          disabled={saving() || status() === "loading" || offline()}
+          disabled={busy() || status() === "loading" || offline()}
           onClick={reloadNow}
         />
         <ctx.ui.Button
           size="small"
           busy={saving()}
-          disabled={!dirty() || saving() || status() !== "ready" || outside() || offline()}
+          disabled={!dirty() || busy() || status() !== "ready" || outside() || offline()}
           onClick={saveNow}
         >
           {ctx.t("editor.save")}
@@ -202,7 +227,7 @@ export function Editor(props: EditorProps) {
               "border-bottom": "1px solid var(--border-weak-base)",
             }}
           >
-            {ctx.t("editor.saveFailed")} {error()}
+            {errorLabel(error().action)} {error().message}
           </div>
         )}
       </Show>
@@ -226,73 +251,97 @@ export function Editor(props: EditorProps) {
           </div>
         }
       >
-        <textarea
-          ref={(element) => {
-            requestAnimationFrame(() => {
-              // Take focus only when nothing else holds it: a session switch remounts this editor and must not
-              // pull focus out of the composer or another control.
-              if (element.isConnected && document.activeElement === document.body) element.focus({ preventScroll: true })
-            })
-          }}
-          value={text()}
-          onInput={(event) => input(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            // The command is disabled on narrow screens, where the editor lives in the panel's mobile view.
-            if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "s") {
+        <Show
+          when={!large()}
+          fallback={
+            <div
+              style={{
+                display: "flex",
+                "flex-direction": "column",
+                "align-items": "flex-start",
+                gap: "10px",
+                padding: "12px",
+                "font-size": "13px",
+                color: "var(--text-weak)",
+              }}
+            >
+              <div>
+                {ctx.t("editor.largeFile")} {formatSize(state()?.content)}
+              </div>
+              <ctx.ui.Button size="small" onClick={() => setLoadAnyway(true)}>
+                {ctx.t("editor.largeFile.load")}
+              </ctx.ui.Button>
+            </div>
+          }
+        >
+          <textarea
+            ref={(element) => {
+              requestAnimationFrame(() => {
+                // Take focus only when nothing else holds it: a session switch remounts this editor and must not
+                // pull focus out of the composer or another control.
+                if (element.isConnected && document.activeElement === document.body) element.focus({ preventScroll: true })
+              })
+            }}
+            value={text()}
+            onInput={(event) => input(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              // The command is disabled on narrow screens, where the editor lives in the panel's mobile view.
+              if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "s") {
+                event.preventDefault()
+                saveNow()
+                return
+              }
+
+              if (event.key === "Escape") {
+                event.currentTarget.blur()
+                return
+              }
+
+              if (event.key !== "Tab" || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
+
               event.preventDefault()
-              saveNow()
-              return
-            }
 
-            if (event.key === "Escape") {
-              event.currentTarget.blur()
-              return
-            }
+              const element = event.currentTarget
+              const start = element.selectionStart
+              const end = element.selectionEnd
+              const whitespace = indent()
 
-            if (event.key !== "Tab" || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
+              if (document.execCommand("insertText", false, whitespace)) return
 
-            event.preventDefault()
+              input(element.value.slice(0, start) + whitespace + element.value.slice(end))
 
-            const element = event.currentTarget
-            const start = element.selectionStart
-            const end = element.selectionEnd
-            const indent = detectIndent(textOf(state()?.content) ?? "")
-
-            if (document.execCommand("insertText", false, indent)) return
-
-            input(element.value.slice(0, start) + indent + element.value.slice(end))
-
-            queueMicrotask(() => {
-              const position = start + indent.length
-              element.selectionStart = position
-              element.selectionEnd = position
-            })
-          }}
-          aria-label={ctx.t("editor.label")}
-          spellcheck={false}
-          autocomplete="off"
-          wrap="off"
-          style={{
-            flex: 1,
-            "min-height": 0,
-            width: "100%",
-            resize: "none",
-            border: "none",
-            outline: "none",
-            background: "transparent",
-            color: "inherit",
-            padding: "12px",
-            margin: 0,
-            "font-family": "var(--font-family-mono)",
-            "font-size": "13px",
-            "font-weight": 440,
-            "line-height": "20px",
-            "tab-size": 2,
-            "white-space": "pre",
-            overflow: "auto",
-            "box-sizing": "border-box",
-          }}
-        />
+              queueMicrotask(() => {
+                const position = start + whitespace.length
+                element.selectionStart = position
+                element.selectionEnd = position
+              })
+            }}
+            aria-label={ctx.t("editor.label")}
+            spellcheck={false}
+            autocomplete="off"
+            wrap="off"
+            style={{
+              flex: 1,
+              "min-height": 0,
+              width: "100%",
+              resize: "none",
+              border: "none",
+              outline: "none",
+              background: "transparent",
+              color: "inherit",
+              padding: "12px",
+              margin: 0,
+              "font-family": "var(--font-family-mono)",
+              "font-size": "13px",
+              "font-weight": 440,
+              "line-height": "20px",
+              "tab-size": 2,
+              "white-space": "pre",
+              overflow: "auto",
+              "box-sizing": "border-box",
+            }}
+          />
+        </Show>
       </Show>
     </div>
   )

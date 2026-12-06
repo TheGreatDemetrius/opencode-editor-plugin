@@ -109,6 +109,18 @@ describe("saveFile", () => {
     expect(h.state.draft?.error).toBeUndefined()
   })
 
+  test("clears an earlier error after a successful save", async () => {
+    const h = harness({
+      draft: { text: "mine", baseline: "old", error: { action: "save", message: "old" } },
+      file: text("old"),
+    })
+
+    await saveFile(h.target)
+
+    expect(h.writes).toEqual(["mine"])
+    expect(h.state.draft?.error).toBeUndefined()
+  })
+
   test("does nothing when the draft matches its baseline", async () => {
     const h = harness({
       draft: { text: "same", baseline: "same" },
@@ -173,6 +185,18 @@ describe("saveFile", () => {
     expect(h.writes).toEqual([])
   })
 
+  test("does nothing while a reload is running", async () => {
+    const h = harness({
+      draft: { text: "mine", baseline: "old", reloading: true },
+      file: text("old"),
+    })
+
+    await saveFile(h.target)
+
+    expect(h.updates).toEqual([])
+    expect(h.writes).toEqual([])
+  })
+
   test("reports a load error", async () => {
     const h = harness({
       draft: { text: "mine", baseline: "old" },
@@ -182,7 +206,7 @@ describe("saveFile", () => {
     await saveFile(h.target)
 
     expect(h.writes).toEqual([])
-    expect(h.state.draft?.error).toBe("disk error")
+    expect(h.state.draft?.error).toEqual({ action: "load", message: "disk error" })
   })
 
   test("reports an unknown load state", async () => {
@@ -194,7 +218,7 @@ describe("saveFile", () => {
     await saveFile(h.target)
 
     expect(h.writes).toEqual([])
-    expect(h.state.draft?.error).toBe("editor.error")
+    expect(h.state.draft?.error).toEqual({ action: "load", message: "editor.error" })
   })
 
   test("confirms before saving text with replacement characters", async () => {
@@ -530,7 +554,7 @@ describe("saveFile", () => {
 
     await saveFile(h.target)
 
-    expect(h.state.draft?.error).toBe("disk full")
+    expect(h.state.draft?.error).toEqual({ action: "save", message: "disk full" })
     expect(h.state.draft?.text).toBe("mine")
     expect(h.state.draft?.saving).toBe(false)
   })
@@ -547,7 +571,7 @@ describe("saveFile", () => {
     await saveFile(h.target)
 
     expect(h.writes).toEqual([])
-    expect(h.state.draft?.error).toBe("editor.binary")
+    expect(h.state.draft?.error).toEqual({ action: "save", message: "editor.binary" })
   })
 
   test("reports a file that disappeared", async () => {
@@ -562,7 +586,7 @@ describe("saveFile", () => {
     await saveFile(h.target)
 
     expect(h.writes).toEqual([])
-    expect(h.state.draft?.error).toBe("editor.missing")
+    expect(h.state.draft?.error).toEqual({ action: "save", message: "editor.missing" })
   })
 })
 
@@ -583,15 +607,21 @@ describe("reloadFile", () => {
     expect(h.state.draft?.error).toBeUndefined()
   })
 
-  test("clears the encoding confirmation and refresh error", async () => {
+  test("clears the encoding confirmation, error, and refresh error", async () => {
     const h = harness({
-      draft: { encodingConfirmed: true, refreshError: "stale", stale: true },
+      draft: {
+        encodingConfirmed: true,
+        error: { action: "reload", message: "old" },
+        refreshError: "stale",
+        stale: true,
+      },
       file: text("old", "text/plain; charset=iso-8859-1"),
     })
 
     await reloadFile(h.target)
 
     expect(h.state.draft?.encodingConfirmed).toBeUndefined()
+    expect(h.state.draft?.error).toBeUndefined()
     expect(h.state.draft?.refreshError).toBeUndefined()
     expect(h.state.draft?.stale).toBe(false)
   })
@@ -649,6 +679,101 @@ describe("reloadFile", () => {
     expect(h.syncs).toEqual([])
   })
 
+  test("does nothing while a reload is already running", async () => {
+    let start!: () => void
+    let release!: () => void
+    const started = new Promise<void>((resolve) => (start = resolve))
+    const gate = new Promise<void>((resolve) => (release = resolve))
+
+    const h = harness({
+      file: text("old"),
+      onSync: async (_call, state) => {
+        start()
+        await gate
+        state.file = text("new")
+      },
+    })
+
+    const first = reloadFile(h.target)
+
+    await started
+    expect(h.state.draft?.reloading).toBe(true)
+
+    const second = reloadFile(h.target)
+
+    await second
+    expect(h.syncs).toHaveLength(1)
+
+    release()
+    await first
+
+    expect(h.syncs).toHaveLength(1)
+    expect(h.state.draft?.reloading).toBe(false)
+  })
+
+  test("does not save while a reload is running", async () => {
+    let start!: () => void
+    let release!: () => void
+    const started = new Promise<void>((resolve) => (start = resolve))
+    const gate = new Promise<void>((resolve) => (release = resolve))
+
+    const h = harness({
+      draft: { text: "mine", baseline: "old" },
+      file: text("old"),
+      confirm: true,
+      onSync: async (_call, state) => {
+        start()
+        await gate
+        state.file = text("new")
+      },
+    })
+
+    const reload = reloadFile(h.target)
+
+    await started
+    await saveFile(h.target)
+
+    expect(h.writes).toEqual([])
+    expect(h.state.draft?.text).toBe("mine")
+
+    release()
+    await reload
+
+    expect(h.state.draft?.text).toBeUndefined()
+    expect(h.state.draft?.reloading).toBe(false)
+  })
+
+  test("does not reload while a save is writing", async () => {
+    let start!: () => void
+    let release!: () => void
+    const started = new Promise<void>((resolve) => (start = resolve))
+    const gate = new Promise<void>((resolve) => (release = resolve))
+
+    const h = harness({
+      draft: { text: "mine", baseline: "old" },
+      file: text("old"),
+      onWrite: async () => {
+        start()
+        await gate
+      },
+    })
+
+    const save = saveFile(h.target)
+
+    await started
+    await reloadFile(h.target)
+
+    expect(h.syncs).toHaveLength(1)
+    expect(h.confirms).toEqual([])
+
+    release()
+    await save
+
+    expect(h.syncs).toHaveLength(2)
+    expect(h.writes).toEqual(["mine"])
+    expect(h.state.draft?.text).toBeUndefined()
+  })
+
   test("keeps the newer draft when the user types during the reload", async () => {
     const h = harness({
       draft: { text: "mine", baseline: "old" },
@@ -692,7 +817,7 @@ describe("reloadFile", () => {
 
     await reloadFile(h.target)
 
-    expect(h.state.draft?.error).toBe("offline")
+    expect(h.state.draft?.error).toEqual({ action: "reload", message: "offline" })
     expect(h.state.draft?.text).toBe("mine")
   })
 })

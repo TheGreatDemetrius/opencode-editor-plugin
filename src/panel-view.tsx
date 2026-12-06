@@ -15,6 +15,7 @@ export interface PanelViewProps {
   update: (key: string, patch: Partial<Draft>) => void
   save: (session: MountedSession, screen: SessionScreen, tabId: string, path: string) => Promise<void>
   reload: (session: MountedSession, screen: SessionScreen, tabId: string, path: string) => Promise<void>
+  watch: (session: MountedSession, screen: SessionScreen, tabId: string, path: string) => () => void
   openFile: (session: MountedSession, screen: SessionScreen, path: string) => void
   pin: (session: MountedSession, tabId: string) => void
 }
@@ -79,13 +80,14 @@ export function PanelView(props: PanelViewProps) {
                   update={props.update}
                   save={props.save}
                   reload={props.reload}
+                  watch={props.watch}
                   pin={() => props.pin(props.session(), value.tabId)}
                 />
               ) : value.kind === "launcher" ? (
                 <Launcher session={() => props.session()} screen={props.screen} openFile={props.openFile} />
               ) : (
                 <div style={{ padding: "12px", "font-size": "13px", color: "var(--text-weak)" }}>
-                  {ctx.t("editor.missing")}
+                  {ctx.t("editor.unknownTab")}
                 </div>
               )
             }
@@ -115,6 +117,7 @@ export function PanelView(props: PanelViewProps) {
                   update={props.update}
                   save={props.save}
                   reload={props.reload}
+                  watch={props.watch}
                   openAnother={() => setMobilePath(undefined)}
                 />
               )}

@@ -1,3 +1,4 @@
+import { createEffect, Show } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import {
   Command,
@@ -11,25 +12,70 @@ import {
   type SessionScreen,
 } from "@opencode/plugin/gui"
 import type { definition } from "./definition"
-import { draftKey, type Draft } from "./drafts"
-import { fileName } from "./file"
+import {
+  activeKey,
+  draftKey,
+  isDirtyDraft,
+  planDraftEviction,
+  staleDraftKeys,
+  type Draft,
+} from "./drafts"
+import { fileName, normalizeNewlines, textOf } from "./file"
 import { reloadFile, saveFile } from "./operations"
 import { PanelView } from "./panel-view"
 import { createSaveQueue } from "./save-queue"
 import { decodeFileTab, fileTabId, LAUNCHER } from "./tabs"
+import { createWatchRegistry, watchKey } from "./watches"
 
 export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const [drafts, setDrafts] = createStore<Record<string, Draft>>({})
   const [active, setActive] = createStore<Record<string, string>>({})
   const saveQueue = createSaveQueue()
+  const watches = createWatchRegistry()
+  let draftCapWarned = false
+
+  const removeDrafts = (keys: readonly string[]) => {
+    if (keys.length === 0) return
+
+    setDrafts(
+      produce((state) => {
+        for (const key of keys) delete state[key]
+      }),
+    )
+  }
+
+  const enforceDraftCap = (protectedKey: string) => {
+    const entries = Object.entries(drafts).map(([key, draft]) => ({ key, draft, protected: key === protectedKey }))
+    const plan = planDraftEviction(entries)
+
+    removeDrafts(plan.evict)
+
+    if (plan.blocked && !draftCapWarned) {
+      draftCapWarned = true
+      ctx.toast.show({ title: ctx.t("editor.draftLimit") })
+    }
+  }
 
   const update = (key: string, patch: Partial<Draft>) => {
     setDrafts(
       produce((state) => {
-        state[key] = { ...state[key], ...patch }
+        state[key] = { ...state[key], ...patch, updated: Date.now() }
       }),
     )
+
+    enforceDraftCap(key)
   }
+
+  // A closed session or a moved workspace no longer needs its clean drafts; dirty work stays.
+  createEffect(() => {
+    const sessions = ctx.sessions.list().map((session) => ({
+      key: session.key,
+      directory: session.location?.directory,
+    }))
+    const entries = Object.entries(drafts).map(([key, draft]) => ({ key, draft }))
+
+    removeDrafts(staleDraftKeys(entries, sessions))
+  })
 
   const operationTarget = (
     session: MountedSession,
@@ -80,6 +126,23 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const reload = (session: MountedSession, screen: SessionScreen, tabId: string, path: string) =>
     reloadFile(operationTarget(session, screen, tabId, path))
 
+  // Retain one view of the file: the first view syncs and starts the server watch, the last release stops it.
+  const retainWatch = (session: MountedSession, screen: SessionScreen, tabId: string, path: string) =>
+    watches.retain(watchKey(session.server.id, screen.file.root, path), draftKey(session, tabId), {
+      sync: () => screen.file.sync(path, { silent: true }),
+      unwatch: () => screen.file.unwatch(path),
+    })
+
+  // A tab can close without its editor ever mounting, so drop every view the tab retained.
+  const releaseWatch = (session: MountedSession, tabId: string) =>
+    watches.releaseOwner(draftKey(session, tabId))
+
+  // Focus refreshes content, but does not add a view; the editor that mounts for the tab retains it.
+  const refreshWatch = (session: MountedSession, screen: SessionScreen, path: string) =>
+    watches.refresh(watchKey(session.server.id, screen.file.root, path), () =>
+      screen.file.sync(path, { silent: true }),
+    )
+
   const openFile = (session: MountedSession, screen: SessionScreen, rawPath: string) => {
     const path = screen.file.resolve(rawPath)
 
@@ -104,7 +167,13 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
   const fileTabs = new Map<string, PanelTab>()
 
-  const fileTab = (path: string) => {
+  const isDirty = (session: MountedSession, screen: SessionScreen, tabId: string, path: string) => {
+    const disk = normalizeNewlines(textOf(screen.file.get(path)?.content) ?? "")
+
+    return isDirtyDraft(drafts[draftKey(session, tabId)], disk)
+  }
+
+  const fileTab = (path: string, screen: SessionScreen) => {
     const id = fileTabId(path)
     const existing = fileTabs.get(id)
 
@@ -114,6 +183,34 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
       id,
       get title() {
         return fileName(path)
+      },
+      label(state) {
+        const dirty = () => isDirty(state.session, screen, id, path)
+
+        return (
+          <span style={{ display: "inline-flex", "align-items": "center", gap: "4px", "min-width": 0 }}>
+            <Show when={dirty()}>
+              <span aria-hidden="true">●</span>
+            </Show>
+            <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>
+              {fileName(path)}
+            </span>
+            <Show when={dirty()}>
+              <span
+                style={{
+                  position: "absolute",
+                  width: "1px",
+                  height: "1px",
+                  overflow: "hidden",
+                  clip: "rect(0 0 0 0)",
+                  "white-space": "nowrap",
+                }}
+              >
+                {ctx.t("editor.unsaved")}
+              </span>
+            </Show>
+          </span>
+        )
       },
       file: path,
       closable: "compact",
@@ -155,7 +252,7 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
         if (path === undefined || input.screen.file.absolute(input.screen.file.resolve(path))) return []
 
-        return [fileTab(path)]
+        return [fileTab(path, input.screen)]
       })
     },
     render: (props) => (
@@ -167,28 +264,40 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
         update={update}
         save={save}
         reload={reload}
+        watch={retainWatch}
         openFile={openFile}
         pin={pin}
       />
     ),
     focus(input) {
-      setActive(input.session.key, input.tab.id)
+      setActive(activeKey(input.session), input.tab.id)
 
       const path = decodeFileTab(input.tab.id)
       const file = path === undefined ? undefined : input.screen.file.resolve(path)
 
-      if (file && !input.screen.file.absolute(file)) void input.screen.file.sync(file, { silent: true })
+      if (file && !input.screen.file.absolute(file)) refreshWatch(input.session, input.screen, file)
     },
     close(input) {
       const path = decodeFileTab(input.tab.id)
       const file = path === undefined ? undefined : input.screen.file.resolve(path)
+      const key = draftKey(input.session, input.tab.id)
+      const draft = drafts[key]
+      const dirty = file ? isDirty(input.session, input.screen, input.tab.id, file) : isDirtyDraft(draft)
 
-      if (file && !input.screen.file.absolute(file)) input.screen.file.unwatch(file)
+      if (file && !input.screen.file.absolute(file) && dirty) {
+        ctx.toast.show({ title: ctx.t("editor.draftKept") })
+      }
 
-      if (active[input.session.key] === input.tab.id) {
+      fileTabs.delete(input.tab.id)
+
+      if (draft && !dirty) removeDrafts([key])
+
+      releaseWatch(input.session, input.tab.id)
+
+      if (active[activeKey(input.session)] === input.tab.id) {
         setActive(
           produce((state) => {
-            delete state[input.session.key]
+            delete state[activeKey(input.session)]
           }),
         )
       }
@@ -202,7 +311,7 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
     if (!session) return undefined
 
-    const tabId = active[session.key]
+    const tabId = active[activeKey(session)]
 
     if (!tabId || decodeFileTab(tabId) === undefined) return undefined
     if (ctx.layout.state(`${ctx.id}:${tabId}`, session) !== "visible") return undefined

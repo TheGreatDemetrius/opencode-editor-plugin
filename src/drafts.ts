@@ -1,6 +1,14 @@
 import type { MountedSession } from "@opencode/plugin/gui"
 import type { LineEnding } from "./file"
 
+/** The operation a draft error came from, so the view can name the action that failed. */
+export type DraftErrorAction = "load" | "save" | "reload"
+
+export interface DraftError {
+  action: DraftErrorAction
+  message: string
+}
+
 /**
  * Edits kept for one editor tab. `text` is the draft; when it is absent the tab shows the loaded file.
  * `baseline` is the text the user started from, so a file changed on disk can be told apart from an edit.
@@ -16,9 +24,14 @@ export interface Draft {
   /** On-disk line-ending style to restore when writing. */
   lineEnding?: LineEnding
   saving?: boolean
+  reloading?: boolean
+  /** Token of the latest save or reload, so a late result cannot clear a newer draft. */
+  operation?: number
+  /** When the draft last changed, used to evict the oldest retained drafts first. */
+  updated?: number
   /** Set after the user accepts the non-UTF-8 save warning for this loaded content. */
   encodingConfirmed?: boolean
-  error?: string
+  error?: DraftError
   /** Set when a save succeeded but the follow-up read failed, so the view may be stale. */
   refreshError?: string
   /** Set when the disk no longer matches the text just written. */
@@ -27,4 +40,104 @@ export interface Draft {
 
 export function draftKey(session: MountedSession, tabId: string) {
   return `${session.key}\n${session.directory}\n${tabId}`
+}
+
+/** The key for the tab a session currently shows. Includes the directory, like `draftKey`. */
+export function activeKey(session: MountedSession) {
+  return `${session.key}\n${session.directory}`
+}
+
+/** Whether the draft has text that differs from the content it started from. */
+export function isDirtyDraft(draft: Draft | undefined, disk = "") {
+  return draft?.text !== undefined && draft.text !== (draft.baseline ?? draft.saved ?? disk)
+}
+
+/** Approximate memory a draft retains, in UTF-16 bytes. */
+export function draftSize(draft: Draft) {
+  return ((draft.text?.length ?? 0) + (draft.baseline?.length ?? 0) + (draft.saved?.length ?? 0)) * 2
+}
+
+export const DRAFT_FILE_LIMIT = 20
+export const DRAFT_SIZE_LIMIT = 10 * 1024 * 1024
+
+export interface DraftEntry {
+  key: string
+  draft: Draft
+  protected?: boolean
+}
+
+export interface DraftEvictionPlan {
+  /** Draft keys to remove, oldest clean first. */
+  evict: string[]
+  /** The caps are still exceeded and only dirty drafts remain, so nothing else was evicted. */
+  blocked: boolean
+}
+
+/**
+ * Chooses which retained drafts to evict to stay under the caps. Clean drafts go first, oldest first. Dirty drafts are
+ * never evicted: if only dirty drafts remain, `blocked` reports it instead so the caller can warn.
+ */
+export function planDraftEviction(
+  entries: readonly DraftEntry[],
+  options: { maxFiles?: number; maxSize?: number } = {},
+): DraftEvictionPlan {
+  const maxFiles = options.maxFiles ?? DRAFT_FILE_LIMIT
+  const maxSize = options.maxSize ?? DRAFT_SIZE_LIMIT
+  const evict: string[] = []
+
+  let files = entries.length
+  let size = entries.reduce((total, entry) => total + draftSize(entry.draft), 0)
+
+  if (files <= maxFiles && size <= maxSize) return { evict, blocked: false }
+
+  const candidates = entries
+    .filter((entry) => !entry.protected)
+    .map((entry) => ({ entry, dirty: isDirtyDraft(entry.draft) }))
+    .sort((a, b) => {
+      if (a.dirty !== b.dirty) return a.dirty ? 1 : -1
+
+      return (a.entry.draft.updated ?? 0) - (b.entry.draft.updated ?? 0)
+    })
+
+  for (const { entry, dirty } of candidates) {
+    if (files <= maxFiles && size <= maxSize) break
+    if (dirty) break
+
+    evict.push(entry.key)
+    files -= 1
+    size -= draftSize(entry.draft)
+  }
+
+  return { evict, blocked: files > maxFiles || size > maxSize }
+}
+
+export interface DraftSessionScope {
+  key: string
+  directory?: string
+}
+
+/**
+ * Finds clean drafts whose session closed or whose workspace directory moved. `key` is `draftKey`'s output, so the
+ * session key and directory can be read back using the open sessions. Dirty drafts are always kept.
+ */
+export function staleDraftKeys(entries: readonly DraftEntry[], sessions: readonly DraftSessionScope[]) {
+  if (sessions.length === 0) return []
+
+  return entries
+    .filter(({ key, draft }) => {
+      if (isDirtyDraft(draft)) return false
+
+      const session = sessions.find((candidate) => key.startsWith(`${candidate.key}\n`))
+
+      if (!session) return true
+      if (session.directory === undefined) return false
+
+      const rest = key.slice(session.key.length + 1)
+      const split = rest.lastIndexOf("\n")
+
+      if (split === -1) return true
+
+      return rest.slice(0, split) !== session.directory
+    })
+    .map((entry) => entry.key)
 }

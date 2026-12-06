@@ -6,9 +6,14 @@ import {
   detectLineEnding,
   encodingRisk,
   fileName,
+  fileSize,
   folderOf,
+  formatSize,
+  isLargeFile,
+  LARGE_FILE_THRESHOLD,
   normalizeNewlines,
   textOf,
+  tooLargeToLoad,
 } from "./file"
 
 describe("textOf", () => {
@@ -163,12 +168,68 @@ describe("detectIndent", () => {
     expect(detectIndent("")).toBe("  ")
   })
 
-  test("uses the first indented line today", () => {
-    expect(detectIndent("/**\n * A doc comment.\n */\n\tconst x = 1")).toBe("  ")
+  test("skips comment-continuation lines when choosing the indent", () => {
+    expect(detectIndent("/**\n * A doc comment.\n */\n\tconst x = 1")).toBe("\t")
   })
 
-  test.todo("skips comment continuation lines (Phase 3.3)")
-  test.todo("ignores whitespace-only lines (Phase 3.3)")
+  test("ignores whitespace-only lines", () => {
+    expect(detectIndent("  \n\t\n        \n  const x = 1")).toBe("  ")
+  })
+
+  test("counts a tab after leading alignment spaces as a tab", () => {
+    expect(detectIndent("  \tconst x = 1\n\tconst y = 2")).toBe("\t")
+  })
+
+  test("uses the majority style in a mixed file", () => {
+    expect(detectIndent("\tconst a = 1\n\tconst b = 2\n  const c = 3")).toBe("\t")
+    expect(detectIndent("  const a = 1\n  const b = 2\n\tconst c = 3")).toBe("  ")
+  })
+
+  test("keeps two spaces for a four-space file", () => {
+    expect(detectIndent("    const a = 1\n        const b = 2")).toBe("  ")
+  })
+
+  test("prefers code lines over comment lines", () => {
+    expect(detectIndent("  // one\n  // two\n  // three\n\tconst x = 1")).toBe("\t")
+  })
+
+  test("falls back to the majority when every indented line is a comment", () => {
+    expect(detectIndent("\t// one\n\t// two\n  // three")).toBe("\t")
+  })
+})
+
+describe("file size", () => {
+  const text = (content: string, size?: number): FileContent => ({ type: "text", content, size })
+
+  test("prefers the server-reported size", () => {
+    expect(fileSize(text("short", LARGE_FILE_THRESHOLD + 1))).toBe(LARGE_FILE_THRESHOLD + 1)
+  })
+
+  test("falls back to the text length", () => {
+    expect(fileSize(text("abcd"))).toBe(4)
+  })
+
+  test("handles a missing file", () => {
+    expect(fileSize(undefined)).toBeUndefined()
+  })
+
+  test("keeps a file at the threshold editable without asking", () => {
+    expect(isLargeFile(text("x".repeat(LARGE_FILE_THRESHOLD)))).toBe(false)
+    expect(isLargeFile(text("x".repeat(LARGE_FILE_THRESHOLD + 1)))).toBe(true)
+  })
+
+  test("withholds a large file until the user asks for it", () => {
+    const content = text("x", LARGE_FILE_THRESHOLD + 1)
+
+    expect(tooLargeToLoad(content, false)).toBe(true)
+    expect(tooLargeToLoad(content, true)).toBe(false)
+  })
+
+  test("formats sizes for the notice", () => {
+    expect(formatSize(text("x", 512))).toBe("512 B")
+    expect(formatSize(text("x", 2048))).toBe("2 KB")
+    expect(formatSize(text("x", 2 * 1024 * 1024))).toBe("2.0 MB")
+  })
 })
 
 describe("fileName", () => {

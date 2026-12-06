@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import type { MountedSession } from "@opencode/plugin/gui"
-import { draftKey } from "./drafts"
+import {
+  activeKey,
+  draftKey,
+  draftSize,
+  isDirtyDraft,
+  planDraftEviction,
+  staleDraftKeys,
+} from "./drafts"
 
 const session = (key: string, directory: string) => ({ key, directory }) as MountedSession
 
@@ -27,5 +34,162 @@ describe("draftKey", () => {
     expect(draftKey(session("server\nsession", "/work"), "file:a.ts")).not.toBe(
       draftKey(session("server\nsession", "/work"), "file:b.ts"),
     )
+  })
+})
+
+describe("activeKey", () => {
+  test("includes the directory like draftKey", () => {
+    expect(activeKey(session("server\nsession", "/work"))).toBe("server\nsession\n/work")
+  })
+
+  test("separates the same session in different directories", () => {
+    expect(activeKey(session("server\nsession", "/one"))).not.toBe(activeKey(session("server\nsession", "/two")))
+  })
+})
+
+describe("isDirtyDraft", () => {
+  test("is clean without draft text", () => {
+    expect(isDirtyDraft(undefined)).toBe(false)
+    expect(isDirtyDraft({})).toBe(false)
+  })
+
+  test("is clean when the text matches its baseline", () => {
+    expect(isDirtyDraft({ text: "same", baseline: "same" })).toBe(false)
+  })
+
+  test("is dirty when the text differs from its baseline", () => {
+    expect(isDirtyDraft({ text: "mine", baseline: "old" })).toBe(true)
+  })
+
+  test("compares with the disk when there is no baseline", () => {
+    expect(isDirtyDraft({ text: "same" }, "same")).toBe(false)
+    expect(isDirtyDraft({ text: "mine" }, "old")).toBe(true)
+  })
+})
+
+describe("draftSize", () => {
+  test("counts the retained text as UTF-16 bytes", () => {
+    expect(draftSize({ text: "abc", baseline: "de", saved: "f" })).toBe(12)
+  })
+
+  test("is zero without retained text", () => {
+    expect(draftSize({ error: { action: "save", message: "x" } })).toBe(0)
+  })
+})
+
+describe("planDraftEviction", () => {
+  test("evicts nothing under the caps", () => {
+    const plan = planDraftEviction(
+      [
+        { key: "a", draft: { updated: 1 } },
+        { key: "b", draft: { text: "draft", baseline: "base", updated: 2 } },
+      ],
+      { maxFiles: 2, maxSize: 100 },
+    )
+
+    expect(plan).toEqual({ evict: [], blocked: false })
+  })
+
+  test("evicts the oldest clean draft first", () => {
+    const plan = planDraftEviction(
+      [
+        { key: "dirty", draft: { text: "dRAFT", baseline: "base", updated: 1 } },
+        { key: "clean-new", draft: { encodingConfirmed: true, updated: 2 } },
+        { key: "clean-old", draft: { updated: 1 } },
+      ],
+      { maxFiles: 2 },
+    )
+
+    expect(plan).toEqual({ evict: ["clean-old"], blocked: false })
+  })
+
+  test("evicts clean drafts before younger dirty ones", () => {
+    const plan = planDraftEviction(
+      [
+        { key: "dirty", draft: { text: "mine", baseline: "old", updated: 1 } },
+        { key: "clean", draft: { updated: 10 } },
+      ],
+      { maxFiles: 1 },
+    )
+
+    expect(plan).toEqual({ evict: ["clean"], blocked: false })
+  })
+
+  test("keeps every dirty draft and reports the cap", () => {
+    const plan = planDraftEviction(
+      [
+        { key: "one", draft: { text: "1", baseline: "0", updated: 1 } },
+        { key: "two", draft: { text: "2", baseline: "0", updated: 2 } },
+      ],
+      { maxFiles: 1 },
+    )
+
+    expect(plan).toEqual({ evict: [], blocked: true })
+  })
+
+  test("never evicts the protected draft", () => {
+    const plan = planDraftEviction(
+      [
+        { key: "current", draft: { text: "mine", baseline: "old", updated: 1 }, protected: true },
+        { key: "clean", draft: { updated: 2 } },
+        { key: "other", draft: { text: "theirs", baseline: "old", updated: 3 } },
+      ],
+      { maxFiles: 1 },
+    )
+
+    expect(plan).toEqual({ evict: ["clean"], blocked: true })
+  })
+
+  test("evicts clean drafts until the size cap is met", () => {
+    const plan = planDraftEviction(
+      [
+        { key: "big", draft: { text: "x".repeat(1000), baseline: "x".repeat(1000), updated: 1 } },
+        { key: "dirty", draft: { text: "x", baseline: "", updated: 2 } },
+      ],
+      { maxFiles: 10, maxSize: 500 },
+    )
+
+    expect(plan).toEqual({ evict: ["big"], blocked: false })
+  })
+})
+
+describe("staleDraftKeys", () => {
+  const open = session("server\nsession", "/work")
+  const key = (directory: string, tab = "file:a.ts") => draftKey(session("server\nsession", directory), tab)
+
+  test("keeps clean drafts of open sessions in the same directory", () => {
+    expect(staleDraftKeys([{ key: key("/work"), draft: {} }], [{ key: open.key, directory: "/work" }])).toEqual([])
+  })
+
+  test("evicts clean drafts of a closed session", () => {
+    expect(staleDraftKeys([{ key: key("/work"), draft: {} }], [{ key: "other", directory: "/work" }])).toEqual([
+      key("/work"),
+    ])
+  })
+
+  test("keeps dirty drafts of a closed session", () => {
+    const draft = { text: "mine", baseline: "old" }
+
+    expect(staleDraftKeys([{ key: key("/work"), draft }], [{ key: "other", directory: "/work" }])).toEqual([])
+  })
+
+  test("evicts clean drafts when the session moved directories", () => {
+    expect(staleDraftKeys([{ key: key("/old"), draft: {} }], [{ key: open.key, directory: "/new" }])).toEqual([
+      key("/old"),
+    ])
+  })
+
+  test("keeps dirty drafts when the session moved directories", () => {
+    const draft = { text: "mine", baseline: "old" }
+
+    expect(staleDraftKeys([{ key: key("/old"), draft }], [{ key: open.key, directory: "/new" }])).toEqual([])
+  })
+
+  test("does not prune while the session directory is unknown", () => {
+    expect(staleDraftKeys([{ key: key("/work"), draft: {} }], [{ key: open.key }])).toEqual([])
+  })
+
+  test("does not prune before the open sessions are known", () => {
+    expect(staleDraftKeys([{ key: key("/work"), draft: {} }], [])).toEqual([])
   })
 })
