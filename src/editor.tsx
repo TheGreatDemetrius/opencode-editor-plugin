@@ -2,7 +2,7 @@ import { createMemo, onMount, Show } from "solid-js"
 import { usePlugin, type MountedSession, type SessionScreen } from "@opencode/plugin/gui"
 import type { definition } from "./definition"
 import { draftKey, type Draft } from "./drafts"
-import { textOf } from "./file"
+import { textOf, normalizeNewlines, detectLineEnding, detectIndent } from "./file"
 
 export interface EditorProps {
   session: () => MountedSession
@@ -26,9 +26,9 @@ export function Editor(props: EditorProps) {
   const key = createMemo(() => draftKey(props.session(), props.tabId))
   const state = () => props.screen.file.get(props.path)
   const draft = () => props.drafts[key()]
-  const disk = () => textOf(state()?.content)
-  const text = () => draft()?.text ?? disk() ?? ""
-  const baseline = () => draft()?.baseline ?? disk() ?? ""
+  const disk = () => normalizeNewlines(textOf(state()?.content) ?? "")
+  const text = () => draft()?.text ?? draft()?.saved ?? disk() ?? ""
+  const baseline = () => draft()?.baseline ?? draft()?.saved ?? disk() ?? ""
   const dirty = () => draft()?.text !== undefined && draft()?.text !== baseline()
   const saving = () => draft()?.saving === true
   const outside = () => props.screen.file.absolute(props.path)
@@ -57,13 +57,29 @@ export function Editor(props: EditorProps) {
     return ctx.t("editor.loading")
   }
 
+  let pinned = false
+
+  const ensurePinned = () => {
+    if (pinned) return
+
+    pinned = true
+    props.pin?.()
+  }
+
   const input = (value: string) => {
     const current = draft()
+    const base = current?.baseline ?? current?.saved ?? disk() ?? ""
+    const clean = value === base
+    const lineEnding = current?.lineEnding ?? detectLineEnding(textOf(state()?.content) ?? "")
 
-    // The first edit keeps the tab: a preview tab is otherwise replaced by the next file the user picks.
-    if (current?.text === undefined) props.pin?.()
+    props.update(key(), {
+      text: clean ? undefined : value,
+      baseline: clean ? undefined : base,
+      lineEnding: clean ? current?.lineEnding : lineEnding,
+      saved: current?.saved,
+    })
 
-    props.update(key(), { text: value, baseline: current?.baseline ?? disk() ?? "" })
+    if (!clean) ensurePinned()
   }
 
   const saveNow = () => {
@@ -76,6 +92,7 @@ export function Editor(props: EditorProps) {
 
   onMount(() => {
     if (!outside()) void props.screen.file.sync(props.path, { silent: true })
+    if (dirty()) ensurePinned()
   })
 
   return (
@@ -128,7 +145,7 @@ export function Editor(props: EditorProps) {
           icon="outline-rotate-clockwise"
           label={ctx.t("editor.reload")}
           size="small"
-          disabled={saving() || status() === "loading"}
+          disabled={saving() || status() === "loading" || offline()}
           onClick={reloadNow}
         />
         <ctx.ui.Button
@@ -198,19 +215,28 @@ export function Editor(props: EditorProps) {
               return
             }
 
-            if (event.key !== "Tab" || event.shiftKey) return
+            if (event.key === "Escape") {
+              event.currentTarget.blur()
+              return
+            }
+
+            if (event.key !== "Tab" || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
 
             event.preventDefault()
 
             const element = event.currentTarget
             const start = element.selectionStart
             const end = element.selectionEnd
+            const indent = detectIndent(textOf(state()?.content) ?? "")
 
-            input(element.value.slice(0, start) + "  " + element.value.slice(end))
+            if (document.execCommand("insertText", false, indent)) return
+
+            input(element.value.slice(0, start) + indent + element.value.slice(end))
 
             queueMicrotask(() => {
-              element.selectionStart = start + 2
-              element.selectionEnd = start + 2
+              const position = start + indent.length
+              element.selectionStart = position
+              element.selectionEnd = position
             })
           }}
           aria-label={ctx.t("editor.label")}

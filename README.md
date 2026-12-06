@@ -39,13 +39,14 @@ only the global config):
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["\\opencode-editor-plugin"],
+  "plugins": ["C:/path/to/opencode-editor-plugin"],
 }
 ```
 
-Use double backslashes on Windows, or forward slashes. Because the directory's
-`package.json` has a `name` and `exports`, the app resolves `./gui-experimental`
-through them. A published copy would be installed by package name instead.
+On Windows, backslashes must be doubled (`"C:\\path\\to\\opencode-editor-plugin"`),
+or use forward slashes as above. Because the directory's `package.json` has a
+`name` and `exports`, the app resolves `./gui-experimental` through them. A
+published copy would be installed by package name instead.
 
 Settings > Extensions > Plugins lists the plugin and can turn its GUI off.
 
@@ -59,6 +60,9 @@ Settings > Extensions > Plugins lists the plugin and can turn its GUI off.
    the file again. Both work in the wide and narrow layouts.
 4. If the file changed on disk since you started editing, **Save** asks whether
    to overwrite the file or reload it.
+
+`Tab` inserts a tab in tab-indented files and two spaces otherwise. `Escape`
+moves focus out of the editor.
 
 The first edit makes the tab permanent. Until then it is a preview tab, and the
 next file you pick replaces it.
@@ -77,8 +81,12 @@ restart. The narrow view keeps its open file while you visit the conversation.
 - Before writing, the plugin reloads the file (`sync({ force: true })`) and
   compares it with the draft baseline. A difference opens the overwrite/reload
   dialog instead of silently losing either side.
-- Only paths that resolve inside the workspace are written. Files outside it and
-  binary files cannot be saved.
+- Only paths that resolve inside the workspace are written. Saves are restricted
+  to the workspace of the tab that started the save; if the routed session changes
+  while a save is in flight, the save is aborted.
+- CRLF files keep their original line-ending style. Mixed line endings are
+  normalized to the dominant style. Files are edited as UTF-8 text; non-UTF-8
+  files and a leading BOM are not guaranteed to round-trip byte-for-byte.
 
 ## Limits
 

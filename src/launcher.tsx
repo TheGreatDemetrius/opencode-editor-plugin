@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js"
+import { createSignal, For, onCleanup, Show } from "solid-js"
 import { usePlugin, type MountedSession, type SessionScreen } from "@opencode/plugin/gui"
 import type { definition } from "./definition"
 import { fileName, folderOf } from "./file"
@@ -37,6 +37,10 @@ export function Launcher(props: LauncherProps) {
   }
 
   const open = (path: string) => props.openFile(props.session(), props.screen, path)
+
+  onCleanup(() => {
+    attempt++
+  })
 
   return (
     <div style={{ display: "flex", "flex-direction": "column", height: "100%", "min-height": 0 }}>

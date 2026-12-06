@@ -10,7 +10,7 @@ import {
 } from "@opencode/plugin/gui"
 import type { definition } from "./definition"
 import { draftKey, type Draft } from "./drafts"
-import { fileName, textOf } from "./file"
+import { applyLineEnding, detectLineEnding, fileName, normalizeNewlines, textOf } from "./file"
 import { PanelView } from "./panel-view"
 import { decodeFileTab, fileTabId, LAUNCHER } from "./tabs"
 
@@ -35,22 +35,76 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     if (draft?.saving || screen.file.absolute(path)) return
 
     if (!session.server.connected || !session.server.compatible) return
+    if (draft?.text === undefined) return
 
-    const disk = textOf(screen.file.get(path)?.content)
+    const initialState = screen.file.get(path)
+    const rawDisk = textOf(initialState?.content)
 
-    if (disk === undefined) return
+    if (rawDisk === undefined) {
+      update(key, { error: initialState?.error ?? ctx.t("editor.error") })
+      return
+    }
 
-    const text = draft?.text ?? disk
-    const baseline = draft?.baseline ?? disk
+    const disk = normalizeNewlines(rawDisk)
+    const text = draft.text
+    const baseline = draft.baseline ?? draft.saved ?? disk
+
+    if (text === baseline) {
+      update(key, {
+        text: undefined,
+        baseline: undefined,
+        saved: undefined,
+        lineEnding: undefined,
+      })
+      return
+    }
+
+    const root = screen.file.root
+    const sessionKey = session.key
+    const stillHere = () =>
+      ctx.screen.current() === screen &&
+      ctx.sessions.current()?.key === sessionKey &&
+      screen.file.root === root
 
     update(key, { saving: true, error: undefined })
+
+    let lineEnding = draft.lineEnding ?? detectLineEnding(rawDisk)
 
     try {
       await screen.file.sync(path, { force: true, silent: true })
 
-      const latest = textOf(screen.file.get(path)?.content)
+      if (!stillHere()) {
+        update(key, { saving: false })
+        return
+      }
 
-      if (latest !== undefined && latest !== baseline) {
+      const latestState = screen.file.get(path)
+
+      if (latestState?.notFound) {
+        update(key, { saving: false, error: ctx.t("editor.missing") })
+        return
+      }
+
+      if (latestState?.error) {
+        update(key, { saving: false, error: latestState.error })
+        return
+      }
+
+      if (latestState?.content?.type !== "text") {
+        update(key, { saving: false, error: ctx.t("editor.binary") })
+        return
+      }
+
+      const latestRaw = latestState.content.content
+      const latest = normalizeNewlines(latestRaw)
+      lineEnding = draft.lineEnding ?? detectLineEnding(latestRaw)
+
+      // A disk change that only switched line endings keeps the same text: adopt the new style.
+      if (latest === baseline && detectLineEnding(latestRaw) !== lineEnding) {
+        lineEnding = detectLineEnding(latestRaw)
+      }
+
+      if (latest !== baseline) {
         const choice = await ctx.dialogs.select<"overwrite" | "reload">({
           title: ctx.t("editor.conflict.title"),
           options: [
@@ -67,27 +121,67 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
           ],
         })
 
+        if (!stillHere()) {
+          update(key, { saving: false })
+          return
+        }
+
         if (choice === undefined) {
           update(key, { saving: false })
           return
         }
 
         if (choice === "reload") {
-          update(key, { saving: false, text: undefined, baseline: undefined })
+          update(key, {
+            saving: false,
+            text: undefined,
+            baseline: undefined,
+            saved: undefined,
+            lineEnding: undefined,
+          })
           return
         }
       }
 
+      const payload = applyLineEnding(text, lineEnding)
+
       // Read the controller from the live session: a restart replaces it under the same id.
       await session.server.client.experimental.file.write({
-        location: { directory: screen.file.root },
+        location: { directory: root },
         path,
-        payload: new TextEncoder().encode(text),
+        payload: new TextEncoder().encode(payload),
       })
 
-      // Only the baseline moves to the saved text: edits typed while the write ran stay in the draft.
-      update(key, { saving: false, baseline: text, error: undefined })
-      void screen.file.sync(path, { force: true, silent: true }).catch(() => {})
+      const current = drafts[key]
+
+      if (current?.text === text) {
+        update(key, {
+          saving: false,
+          text: undefined,
+          baseline: undefined,
+          saved: text,
+          lineEnding,
+          error: undefined,
+        })
+      } else {
+        // The user typed while the write was running: keep the newer draft.
+        update(key, {
+          saving: false,
+          baseline: text,
+          lineEnding,
+          error: undefined,
+        })
+      }
+
+      if (!stillHere()) return
+
+      try {
+        await screen.file.sync(path, { force: true, silent: true })
+
+        if (drafts[key]?.saved === text) update(key, { saved: undefined })
+      } catch {
+        // Saved successfully; keep `saved` visible until a later reload.
+      }
     } catch (error) {
       update(key, { saving: false, error: messageOf(error) })
     }
@@ -96,11 +190,12 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const reload = async (session: MountedSession, screen: SessionScreen, tabId: string, path: string) => {
     const key = draftKey(session, tabId)
     const draft = drafts[key]
+    const before = draft?.text
     const disk = textOf(screen.file.get(path)?.content)
 
     if (draft?.saving) return
 
-    if (draft?.text !== undefined && draft.text !== (draft.baseline ?? disk ?? "")) {
+    if (before !== undefined && before !== (draft.baseline ?? disk ?? "")) {
       const confirmed = await ctx.dialogs.confirm({
         title: ctx.t("editor.discard.title"),
         description: ctx.t("editor.discard.description"),
@@ -111,11 +206,34 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
       if (!confirmed) return
     }
 
-    update(key, { text: undefined, baseline: undefined, error: undefined })
+    const root = screen.file.root
+    const sessionKey = session.key
+    const stillHere = () =>
+      ctx.screen.current() === screen &&
+      ctx.sessions.current()?.key === sessionKey &&
+      screen.file.root === root
 
-    await screen.file.sync(path, { force: true, silent: true }).catch((error) => {
+    update(key, { error: undefined })
+
+    try {
+      await screen.file.sync(path, { force: true, silent: true })
+
+      if (!stillHere()) return
+
+      const current = drafts[key]
+
+      if (current?.text === before) {
+        update(key, {
+          text: undefined,
+          baseline: undefined,
+          saved: undefined,
+          lineEnding: undefined,
+          error: undefined,
+        })
+      }
+    } catch (error) {
       update(key, { error: messageOf(error) })
-    })
+    }
   }
 
   const openFile = (session: MountedSession, screen: SessionScreen, rawPath: string) => {

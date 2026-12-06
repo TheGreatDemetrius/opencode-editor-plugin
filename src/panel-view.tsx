@@ -1,7 +1,8 @@
-import { createMemo, createSignal, Show } from "solid-js"
+import { createMemo, Show } from "solid-js"
+import { createStore } from "solid-js/store"
 import { usePanel, usePlugin, type MountedSession, type PanelTab, type SessionScreen } from "@opencode/plugin/gui"
 import type { definition } from "./definition"
-import type { Draft } from "./drafts"
+import { draftKey, type Draft } from "./drafts"
 import { Editor } from "./editor"
 import { Launcher } from "./launcher"
 import { decodeFileTab, fileTabId, LAUNCHER } from "./tabs"
@@ -19,12 +20,13 @@ export interface PanelViewProps {
 }
 
 type Target =
-  | { kind: "launcher" }
+  | { kind: "launcher"; key: string }
   | { kind: "unknown" }
   | { kind: "file"; key: string; tabId: string; path: string }
 
 const sameTarget = (a: Target, b: Target) => {
   if (a.kind !== b.kind) return false
+  if (a.kind === "launcher" && b.kind === "launcher") return a.key === b.key
   if (a.kind !== "file" || b.kind !== "file") return true
 
   return a.key === b.key && a.path === b.path
@@ -33,23 +35,25 @@ const sameTarget = (a: Target, b: Target) => {
 export function PanelView(props: PanelViewProps) {
   const ctx = usePlugin<typeof definition>()
   const panel = usePanel()
-  const [mobilePath, setMobilePath] = createSignal<string>()
+  const [mobilePaths, setMobilePaths] = createStore<Record<string, string | undefined>>({})
+  const sessionScope = () => `${props.session().key}\n${props.session().directory}`
+  const mobilePath = () => mobilePaths[sessionScope()]
+  const setMobilePath = (path: string | undefined) => setMobilePaths(sessionScope(), path)
 
   const target = createMemo<Target>(
     () => {
       const id = props.tab().id
+      const session = props.session()
 
-      if (id === LAUNCHER) return { kind: "launcher" }
+      if (id === LAUNCHER) return { kind: "launcher", key: sessionScope() }
 
       const path = decodeFileTab(id)
 
       if (path === undefined) return { kind: "unknown" }
 
-      const session = props.session()
-
       return {
         kind: "file",
-        key: `${session.key}\n${session.directory}\n${id}`,
+        key: draftKey(session, id),
         tabId: id,
         path: props.screen.file.resolve(path),
       }
@@ -88,29 +92,33 @@ export function PanelView(props: PanelViewProps) {
           </Show>
         }
       >
-        <Show
-          when={mobilePath()}
-          keyed
-          fallback={
-            <Launcher
-              session={() => props.session()}
-              screen={props.screen}
-              openFile={(_session, screen, path) => setMobilePath(screen.file.resolve(path))}
-            />
-          }
-        >
-          {(path) => (
-            <Editor
-              session={() => props.session()}
-              screen={props.screen}
-              tabId={fileTabId(path)}
-              path={path}
-              drafts={props.drafts}
-              update={props.update}
-              save={props.save}
-              reload={props.reload}
-              openAnother={() => setMobilePath(undefined)}
-            />
+        <Show when={sessionScope()} keyed>
+          {(_scope) => (
+            <Show
+              when={mobilePath()}
+              keyed
+              fallback={
+                <Launcher
+                  session={() => props.session()}
+                  screen={props.screen}
+                  openFile={(_session, screen, path) => setMobilePath(screen.file.resolve(path))}
+                />
+              }
+            >
+              {(path) => (
+                <Editor
+                  session={() => props.session()}
+                  screen={props.screen}
+                  tabId={fileTabId(path)}
+                  path={path}
+                  drafts={props.drafts}
+                  update={props.update}
+                  save={props.save}
+                  reload={props.reload}
+                  openAnother={() => setMobilePath(undefined)}
+                />
+              )}
+            </Show>
           )}
         </Show>
       </Show>
