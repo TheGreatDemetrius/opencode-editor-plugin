@@ -285,7 +285,10 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   }
 
   ctx.add(Panel, {
-    id: "editor",
+    // `main` rather than the earlier `editor`: the host keeps a side width per panel, and the version that declared
+    // `width: 640` left one under the old id, which would keep this panel from matching the panels that share the
+    // conversation's width.
+    id: "main",
     region: "side",
     // No `width`: the panel shares the side region's conversation width, so switching to it from another tab (such
     // as the built-in file view) does not resize the panel.
