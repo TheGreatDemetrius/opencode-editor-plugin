@@ -8,6 +8,7 @@ export default {
   "launcher.title": "Edit file",
   "launcher.placeholder": "Search workspace files",
   "launcher.hint": "Type to search the workspace, then pick a file.",
+  "launcher.browse": "Browse workspace",
   "launcher.empty": "No matching files",
   "launcher.searching": "Searching…",
   "editor.label": "File content",
