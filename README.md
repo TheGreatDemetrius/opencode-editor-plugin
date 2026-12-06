@@ -31,6 +31,15 @@ Every rebuild reloads the plugin's GUI in open windows. The package depends on
 `@opencode/plugin@2.4.5` for the experimental SDK and builds with the official
 `gui()` Vite preset.
 
+## Test
+
+```bash
+bun test
+```
+
+`bun run check` runs the typecheck, tests, and production build. CI runs the
+same commands on Windows and Linux.
+
 ## Install
 
 List the plugin directory in your global `opencode.json` (OpenCode Desktop reads
@@ -60,6 +69,9 @@ Settings > Extensions > Plugins lists the plugin and can turn its GUI off.
    the file again. Both work in the wide and narrow layouts.
 4. If the file changed on disk since you started editing, **Save** asks whether
    to overwrite the file or reload it.
+5. If the file may not be valid UTF-8 (it contains replacement characters or
+   the server reports a non-UTF-8 charset), the first save asks for
+   confirmation because the file is written back as UTF-8.
 
 `Tab` inserts a tab in tab-indented files and two spaces otherwise. `Escape`
 moves focus out of the editor.
@@ -84,15 +96,18 @@ restart. The narrow view keeps its open file while you visit the conversation.
 - Only paths that resolve inside the workspace are written. Saves are restricted
   to the workspace of the tab that started the save; if the routed session changes
   while a save is in flight, the save is aborted.
-- CRLF files keep their original line-ending style. Mixed line endings are
-  normalized to the dominant style. Files are edited as UTF-8 text; non-UTF-8
-  files and a leading BOM are not guaranteed to round-trip byte-for-byte.
+- LF, CRLF, and bare-CR files keep their original line-ending style. Mixed
+  files use the dominant style; ties prefer CRLF, then LF, then CR. Files are
+  edited as UTF-8 text; non-UTF-8 files and a leading BOM are not guaranteed to
+  round-trip byte-for-byte. A file that may not be valid UTF-8 asks before its
+  first write.
 
 ## Limits
 
 - Plain text area: no syntax highlighting, LSP, multi-cursor, or editor undo
   history beyond the textarea's own.
-- UTF-8 text only; binary files render read-only.
+- UTF-8 output; a file that may not be valid UTF-8 is editable only after a
+  save confirmation. Binary files render read-only.
 - No three-way merge. A conflict is resolved by overwriting or reloading.
 - The write endpoint is experimental and bypasses the agent's permission system.
   The plugin gates it to workspace paths and known text files.
@@ -104,7 +119,8 @@ restart. The narrow view keeps its open file while you visit the conversation.
 src/
   gui.tsx        default export of Plugin.define (the bundle entry)
   definition.ts  declarations shared with the setup's types
-  window.tsx     setup: panel, commands, menu item, save/reload logic
+  window.tsx     setup: panel, commands, menu item, save/reload wiring
+  operations.ts  save/reload state machine, testable without Solid
   panel-view.tsx panel content: tabs on wide screens, search+editor on narrow
   editor.tsx     toolbar and textarea
   launcher.tsx   workspace file search

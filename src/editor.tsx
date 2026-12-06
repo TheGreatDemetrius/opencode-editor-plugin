@@ -76,7 +76,8 @@ export function Editor(props: EditorProps) {
       text: clean ? undefined : value,
       baseline: clean ? undefined : base,
       lineEnding: clean ? current?.lineEnding : lineEnding,
-      saved: current?.saved,
+      // Once a new edit starts, the draft or disk wins over the just-saved snapshot.
+      saved: clean ? current?.saved : undefined,
     })
 
     if (!clean) ensurePinned()
@@ -161,6 +162,21 @@ export function Editor(props: EditorProps) {
         <div style={{ padding: "5px 10px", "font-size": "12px", color: "var(--text-weak)" }}>
           {ctx.t("editor.offline")}
         </div>
+      </Show>
+      <Show when={draft()?.refreshError}>
+        {(error) => (
+          <div
+            role="alert"
+            style={{
+              padding: "5px 10px",
+              "font-size": "12px",
+              color: "var(--text-weak)",
+              "border-bottom": "1px solid var(--border-weak-base)",
+            }}
+          >
+            {ctx.t("editor.refreshFailed")} {error()}
+          </div>
+        )}
       </Show>
       <Show when={draft()?.error}>
         {(error) => (

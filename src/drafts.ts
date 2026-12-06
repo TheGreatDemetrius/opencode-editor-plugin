@@ -1,4 +1,5 @@
 import type { MountedSession } from "@opencode/plugin/gui"
+import type { LineEnding } from "./file"
 
 /**
  * Edits kept for one editor tab. `text` is the draft; when it is absent the tab shows the loaded file.
@@ -13,9 +14,13 @@ export interface Draft {
   /** LF-normalized text just written; shown until the post-save sync completes. */
   saved?: string
   /** On-disk line-ending style to restore when writing. */
-  lineEnding?: "\n" | "\r\n"
+  lineEnding?: LineEnding
   saving?: boolean
+  /** Set after the user accepts the non-UTF-8 save warning for this loaded content. */
+  encodingConfirmed?: boolean
   error?: string
+  /** Set when a save succeeded but the follow-up read failed, so the view may be stale. */
+  refreshError?: string
 }
 
 export function draftKey(session: MountedSession, tabId: string) {

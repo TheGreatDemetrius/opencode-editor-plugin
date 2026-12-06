@@ -8,17 +8,59 @@ export function normalizeNewlines(text: string) {
   return text.replace(/\r\n?/g, "\n")
 }
 
-export function detectLineEnding(text: string): "\n" | "\r\n" {
-  const crlf = text.split("\r\n").length - 1
-  const lf = text.split("\n").length - 1 - crlf
+export type LineEnding = "\n" | "\r\n" | "\r"
 
-  return crlf > lf ? "\r\n" : "\n"
+export function detectLineEnding(text: string): LineEnding {
+  let crlf = 0
+  let lf = 0
+  let cr = 0
+
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index)
+
+    if (code === 13) {
+      if (text.charCodeAt(index + 1) === 10) {
+        crlf++
+        index++
+      } else {
+        cr++
+      }
+    } else if (code === 10) {
+      lf++
+    }
+  }
+
+  // Ties prefer CRLF, then LF, then CR. A file with no line ending uses LF.
+  if (crlf > 0 && crlf >= lf && crlf >= cr) return "\r\n"
+  if (lf > 0 && lf >= cr) return "\n"
+  if (cr > 0) return "\r"
+
+  return "\n"
 }
 
-export function applyLineEnding(text: string, ending: "\n" | "\r\n") {
+export function applyLineEnding(text: string, ending: LineEnding) {
   const normalized = normalizeNewlines(text)
 
-  return ending === "\r\n" ? normalized.replace(/\n/g, "\r\n") : normalized
+  if (ending === "\r\n") return normalized.replace(/\n/g, "\r\n")
+  if (ending === "\r") return normalized.replace(/\n/g, "\r")
+
+  return normalized
+}
+
+/**
+ * Whether reading the file as UTF-8 may have changed its bytes.
+ * Replacement characters indicate the server already lost bytes; a non-UTF-8
+ * charset means the text may look fine but write back as different bytes.
+ */
+export function encodingRisk(text: string, mimeType?: string) {
+  if (text.includes("\uFFFD")) return true
+  if (!mimeType) return false
+
+  const charset = /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(mimeType)?.[1]?.toLowerCase()
+
+  if (!charset) return false
+
+  return !["utf-8", "utf8", "us-ascii", "ascii"].includes(charset)
 }
 
 export function detectIndent(text: string): "\t" | "  " {
