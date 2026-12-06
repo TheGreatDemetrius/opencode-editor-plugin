@@ -27,6 +27,9 @@ import { createSaveQueue } from "./save-queue"
 import { createTabCache, decodeFileTab, fileTabId, LAUNCHER } from "./tabs"
 import { createWatchRegistry, watchKey } from "./watches"
 
+/** One render serves the file list and every file tab, so switching files keeps the list and its query mounted. */
+const GROUP = "editor"
+
 export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const [drafts, setDrafts] = createStore<Record<string, Draft>>({})
   const [active, setActive] = createStore<Record<string, string>>({})
@@ -166,7 +169,11 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const openLauncher = () => {
     const session = ctx.sessions.current()
 
-    if (session) ctx.layout.open(`${ctx.id}:${LAUNCHER}`, session, { tab: "preview" })
+    if (!session) return
+
+    // Wide screens keep the launcher as a normal tab, so opening a file never replaces it. Narrow screens still
+    // use the preview placement, which switches the region to the panel's mobile file picker.
+    ctx.layout.open(`${ctx.id}:${LAUNCHER}`, session, ctx.layout.narrow() ? { tab: "preview" } : { tab: "select" })
   }
 
   // A preview tab is replaced by the next pick. The first edit keeps it, as an editor's dirty buffer would be.
@@ -175,6 +182,13 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   }
 
   const fileTabs = createTabCache<PanelTab>()
+
+  // The pencil marks a tab as editable; the padding keeps it off the tab's text and edges.
+  const tabPencil = () => (
+    <span aria-hidden="true" style={{ display: "inline-flex", "flex-shrink": 0, padding: "0 1px" }}>
+      <ctx.ui.Icon name="pencil-line" size="normal" />
+    </span>
+  )
 
   const isDirty = (session: MountedSession, screen: SessionScreen, tabId: string, path: string) => {
     const draft = drafts[draftKey(session, tabId)]
@@ -205,30 +219,18 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
         return (
           <span style={{ display: "inline-flex", "align-items": "center", gap: "4px", "min-width": 0 }}>
+            {tabPencil()}
             <Show when={dirty()}>
               <span aria-hidden="true">●</span>
             </Show>
             <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>
               {fileName(path)}
             </span>
-            <Show when={dirty()}>
-              <span
-                style={{
-                  position: "absolute",
-                  width: "1px",
-                  height: "1px",
-                  overflow: "hidden",
-                  clip: "rect(0 0 0 0)",
-                  "white-space": "nowrap",
-                }}
-              >
-                {ctx.t("editor.unsaved")}
-              </span>
-            </Show>
           </span>
         )
       },
       file: path,
+      group: GROUP,
       closable: "compact",
     }
 
@@ -242,7 +244,17 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     get title() {
       return ctx.t("launcher.title")
     },
-    transient: true,
+    label() {
+      return (
+        <span style={{ display: "inline-flex", "align-items": "center", gap: "4px", "min-width": 0 }}>
+          {tabPencil()}
+          <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>
+            {ctx.t("launcher.title")}
+          </span>
+        </span>
+      )
+    },
+    group: GROUP,
     closable: "compact",
   }
 

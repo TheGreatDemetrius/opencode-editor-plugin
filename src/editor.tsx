@@ -27,6 +27,10 @@ export interface EditorProps {
   pin?: () => void
   /** Shown in the toolbar on narrow screens, where the file picker lives in this view rather than a tab. */
   openAnother?: () => void
+  /** Whether the panel's file list is open; omit it when the panel has no inner sidebar. */
+  sidebarOpened?: boolean
+  /** Opens or closes the panel's file list; omit it when the panel has no inner sidebar. */
+  onToggleSidebar?: () => void
 }
 
 type Status = "loading" | "ready" | "missing" | "binary" | "error"
@@ -149,12 +153,27 @@ export function Editor(props: EditorProps) {
         style={{
           display: "flex",
           "align-items": "center",
-          gap: "8px",
-          padding: "5px 10px",
+          gap: "10px",
+          padding: "6px 10px",
           "border-bottom": "1px solid var(--border-weak-base)",
           "flex-shrink": 0,
         }}
       >
+        <Show when={props.onToggleSidebar}>
+          {(onToggleSidebar) => (
+            <ctx.ui.Tooltip
+              value={props.sidebarOpened ? ctx.t("editor.hideFiles") : ctx.t("editor.showFiles")}
+            >
+              <ctx.ui.IconButton
+                icon="sidebar"
+                label={props.sidebarOpened ? ctx.t("editor.hideFiles") : ctx.t("editor.showFiles")}
+                pressed={props.sidebarOpened}
+                size="normal"
+                onClick={() => onToggleSidebar()()}
+              />
+            </ctx.ui.Tooltip>
+          )}
+        </Show>
         <span
           title={props.path}
           style={{
@@ -171,36 +190,37 @@ export function Editor(props: EditorProps) {
         >
           {props.path}
         </span>
-        <Show when={dirty()}>
-          <span style={{ "font-size": "11px", color: "var(--text-weak)", "white-space": "nowrap" }}>
-            {ctx.t("editor.unsaved")}
-          </span>
-        </Show>
         <Show when={props.openAnother}>
           {(openAnother) => (
-            <ctx.ui.IconButton
-              icon="magnifying-glass"
-              label={ctx.t("editor.openAnother")}
-              size="small"
-              onClick={() => openAnother()()}
-            />
+            <ctx.ui.Tooltip value={ctx.t("editor.openAnother")}>
+              <ctx.ui.IconButton
+                icon="magnifying-glass"
+                label={ctx.t("editor.openAnother")}
+                size="normal"
+                onClick={() => openAnother()()}
+              />
+            </ctx.ui.Tooltip>
           )}
         </Show>
-        <ctx.ui.IconButton
-          icon="outline-rotate-clockwise"
-          label={ctx.t("editor.reload")}
-          size="small"
-          disabled={busy() || status() === "loading" || offline()}
-          onClick={reloadNow}
-        />
-        <ctx.ui.Button
-          size="small"
-          busy={saving()}
-          disabled={!dirty() || busy() || status() !== "ready" || outside() || offline()}
-          onClick={saveNow}
-        >
-          {ctx.t("editor.save")}
-        </ctx.ui.Button>
+        <ctx.ui.Tooltip value={ctx.t("editor.reload")}>
+          <ctx.ui.IconButton
+            icon="outline-rotate-clockwise"
+            label={ctx.t("editor.reload")}
+            size="normal"
+            disabled={busy() || status() === "loading" || offline()}
+            onClick={reloadNow}
+          />
+        </ctx.ui.Tooltip>
+        <ctx.ui.Tooltip value={ctx.t("editor.save")} keys={ctx.keybinds.keybind(`${ctx.id}.save`)}>
+          <ctx.ui.IconButton
+            icon="check"
+            label={ctx.t("editor.save")}
+            size="normal"
+            busy={saving()}
+            disabled={!dirty() || busy() || status() !== "ready" || outside() || offline()}
+            onClick={saveNow}
+          />
+        </ctx.ui.Tooltip>
       </div>
       <Show when={offline() && status() === "ready"}>
         <div style={{ padding: "5px 10px", "font-size": "12px", color: "var(--text-weak)" }}>

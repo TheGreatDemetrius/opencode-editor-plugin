@@ -13,6 +13,10 @@ export interface LauncherProps {
   session: () => MountedSession
   screen: SessionScreen
   openFile: (session: MountedSession, screen: SessionScreen, path: string) => void
+  /** The file the panel shows, highlighted in the tree and the result list. */
+  active?: string
+  /** Whether the search field takes focus when this launcher mounts; false while it sits beside an editor. */
+  autofocus?: boolean
 }
 
 const hintStyle = { padding: "8px 10px", color: "var(--text-weak)", "font-size": "12px" }
@@ -26,6 +30,9 @@ const loadingStyle = {
 
 export function Launcher(props: LauncherProps) {
   const ctx = usePlugin<typeof definition>()
+  // Use the app's own "Filter files" wording so the field matches the built-in file picker and follows the UI
+  // language. The plugin key is the fallback if that app key ever moves.
+  const filterLabel = () => ctx.t("ui.sessionReviewV2.filterFiles") || ctx.t("launcher.filter")
   const [state, setState] = createSignal<SearchSnapshot>({
     query: "",
     results: [],
@@ -35,7 +42,7 @@ export function Launcher(props: LauncherProps) {
   const [requested, setRequested] = createSignal<string>()
 
   const search = createFileSearch({
-    search: (query, signal) => props.screen.file.search(query, { kind: "file", limit: 50, signal }),
+    search: (query, signal) => props.screen.file.search(query, { kind: "file", limit: 200, signal }),
     update: setState,
   })
 
@@ -146,13 +153,15 @@ export function Launcher(props: LauncherProps) {
 
   return (
     <div style={{ display: "flex", "flex-direction": "column", height: "100%", "min-height": 0 }}>
-      <div style={{ padding: "10px" }} onKeyDown={onKeyDown}>
+      <div style={{ padding: "10px 6px 4px" }} onKeyDown={onKeyDown}>
         <ctx.ui.TextInput
-          label={ctx.t("launcher.title")}
-          placeholder={ctx.t("launcher.placeholder")}
+          class="w-full"
+          type="search"
+          label={filterLabel()}
+          placeholder={filterLabel()}
           value={state().query}
           onInput={setQuery}
-          autofocus
+          autofocus={props.autofocus ?? true}
         />
       </div>
       <div style={{ flex: 1, "min-height": 0, "overflow-y": "auto", padding: "4px 6px" }} data-scrollable="true">
@@ -162,16 +171,14 @@ export function Launcher(props: LauncherProps) {
               when={state().query.trim()}
               fallback={
                 <div style={{ display: "flex", "flex-direction": "column", height: "100%", "min-height": 0 }}>
-                  <div style={{ ...hintStyle, padding: "4px 10px 6px" }}>{ctx.t("launcher.browse")}</div>
-                  <div style={{ flex: 1, "min-height": 0 }}>
-                    <LauncherTree
-                      tree={tree()}
-                      session={props.session()}
-                      screen={props.screen}
-                      kinds={kinds()}
-                      onFileClick={open}
-                    />
-                  </div>
+                  <LauncherTree
+                    tree={tree()}
+                    session={props.session()}
+                    screen={props.screen}
+                    kinds={kinds()}
+                    active={props.active}
+                    onFileClick={open}
+                  />
                 </div>
               }
             >
@@ -182,6 +189,7 @@ export function Launcher(props: LauncherProps) {
                   screen={props.screen}
                   files={state().results}
                   highlighted={highlighted()}
+                  active={props.active}
                   kinds={kinds()}
                   onFileClick={open}
                 />
