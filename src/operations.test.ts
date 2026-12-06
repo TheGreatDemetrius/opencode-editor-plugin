@@ -415,6 +415,34 @@ describe("saveFile", () => {
     expect(h.state.draft?.saved).toBeUndefined()
   })
 
+  test("marks a refresh pending when the screen changes after the write", async () => {
+    const h = harness({
+      draft: { text: "mine", baseline: "old" },
+      file: text("old"),
+      onWrite: (_text, state) => {
+        state.stillHere = false
+      },
+    })
+
+    await saveFile(h.target)
+
+    expect(h.writes).toEqual(["mine"])
+    expect(h.state.draft?.saved).toBeUndefined()
+    expect(h.state.draft?.saving).toBe(false)
+    expect(h.state.draft?.refreshPending).toBe(true)
+  })
+
+  test("clears a pending refresh when a save starts", async () => {
+    const h = harness({
+      draft: { text: "mine", baseline: "old", refreshPending: true },
+      file: text("old"),
+    })
+
+    await saveFile(h.target)
+
+    expect(h.state.draft?.refreshPending).toBe(false)
+  })
+
   test("clears saved and reports a failed refresh", async () => {
     const h = harness({
       draft: { text: "mine", baseline: "old" },
@@ -614,6 +642,7 @@ describe("reloadFile", () => {
         error: { action: "reload", message: "old" },
         refreshError: "stale",
         stale: true,
+        refreshPending: true,
       },
       file: text("old", "text/plain; charset=iso-8859-1"),
     })
@@ -624,6 +653,7 @@ describe("reloadFile", () => {
     expect(h.state.draft?.error).toBeUndefined()
     expect(h.state.draft?.refreshError).toBeUndefined()
     expect(h.state.draft?.stale).toBe(false)
+    expect(h.state.draft?.refreshPending).toBe(false)
   })
 
   test("confirms before discarding a dirty draft", async () => {
@@ -803,6 +833,72 @@ describe("reloadFile", () => {
     await reloadFile(h.target)
 
     expect(h.state.draft?.text).toBe("mine")
+  })
+
+  test("keeps the draft when a silent reload fails", async () => {
+    const h = harness({
+      draft: { text: "mine", baseline: "old" },
+      file: text("old"),
+      confirm: true,
+      onSync: (_call, state) => {
+        state.file = { error: "disk error" }
+      },
+    })
+
+    await reloadFile(h.target)
+
+    expect(h.syncs).toHaveLength(1)
+    expect(h.state.draft?.error).toEqual({ action: "reload", message: "disk error" })
+    expect(h.state.draft?.text).toBe("mine")
+    expect(h.state.draft?.reloading).toBe(false)
+  })
+
+  test("keeps the draft when a silent reload finds no file", async () => {
+    const h = harness({
+      draft: { text: "mine", baseline: "old" },
+      file: text("old"),
+      confirm: true,
+      onSync: (_call, state) => {
+        state.file = { notFound: true }
+      },
+    })
+
+    await reloadFile(h.target)
+
+    expect(h.state.draft?.error).toEqual({ action: "reload", message: "editor.missing" })
+    expect(h.state.draft?.text).toBe("mine")
+    expect(h.state.draft?.reloading).toBe(false)
+  })
+
+  test("keeps the draft when a silent reload returns no content", async () => {
+    const h = harness({
+      draft: { text: "mine", baseline: "old" },
+      file: text("old"),
+      confirm: true,
+      onSync: (_call, state) => {
+        state.file = undefined
+      },
+    })
+
+    await reloadFile(h.target)
+
+    expect(h.state.draft?.error).toEqual({ action: "reload", message: "editor.error" })
+    expect(h.state.draft?.text).toBe("mine")
+    expect(h.state.draft?.reloading).toBe(false)
+  })
+
+  test("does not treat a CRLF disk as a dirty draft", async () => {
+    const h = harness({
+      draft: { text: "old", baseline: "old" },
+      file: text("old\r\n"),
+    })
+
+    await reloadFile(h.target)
+
+    expect(h.confirms).toEqual([])
+    expect(h.syncs).toHaveLength(1)
+    expect(h.state.draft?.text).toBeUndefined()
+    expect(h.state.draft?.error).toBeUndefined()
   })
 
   test("stores sync errors", async () => {

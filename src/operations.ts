@@ -1,5 +1,5 @@
 import type { ConfirmOptions, FileContent, SelectOptions } from "@opencode/plugin/gui"
-import type { Draft, DraftErrorAction } from "./drafts"
+import { isDirtyDraft, type Draft, type DraftErrorAction } from "./drafts"
 import { applyLineEnding, detectLineEnding, encodingRisk, normalizeNewlines, textOf } from "./file"
 
 /** The parts of a file state the save and reload flows read. */
@@ -102,6 +102,7 @@ export async function saveFile(ctx: SaveContext): Promise<void> {
     error: undefined,
     refreshError: undefined,
     stale: false,
+    refreshPending: false,
   })
 
   let lineEnding = draft.lineEnding ?? detectLineEnding(rawDisk)
@@ -256,7 +257,7 @@ export async function saveFile(ctx: SaveContext): Promise<void> {
     }
 
     if (!ctx.stillHere()) {
-      ctx.update({ saved: undefined, saving: false })
+      ctx.update({ saved: undefined, saving: false, refreshPending: true })
       return
     }
 
@@ -282,7 +283,8 @@ export async function saveFile(ctx: SaveContext): Promise<void> {
 export async function reloadFile(ctx: ReloadContext): Promise<void> {
   const draft = ctx.draft()
   const before = draft?.text
-  const disk = textOf(ctx.file()?.content)
+  const rawDisk = textOf(ctx.file()?.content)
+  const disk = rawDisk === undefined ? undefined : normalizeNewlines(rawDisk)
 
   if (draft?.saving || draft?.reloading) return
 
@@ -291,7 +293,7 @@ export async function reloadFile(ctx: ReloadContext): Promise<void> {
   ctx.update({ reloading: true, operation })
 
   try {
-    if (before !== undefined && before !== (draft?.baseline ?? disk ?? "")) {
+    if (before !== undefined && isDirtyDraft(draft, disk ?? "")) {
       const confirmed = await ctx.confirm({
         title: ctx.t("editor.discard.title"),
         description: ctx.t("editor.discard.description"),
@@ -308,6 +310,23 @@ export async function reloadFile(ctx: ReloadContext): Promise<void> {
 
     if (!ctx.stillHere() || !owns(ctx, operation)) return
 
+    const latest = ctx.file()
+
+    if (latest?.notFound) {
+      ctx.update({ error: errorOf("reload", ctx.t("editor.missing")) })
+      return
+    }
+
+    if (latest?.error) {
+      ctx.update({ error: errorOf("reload", latest.error) })
+      return
+    }
+
+    if (latest?.content?.type !== "text") {
+      ctx.update({ error: errorOf("reload", latest?.content ? ctx.t("editor.binary") : ctx.t("editor.error")) })
+      return
+    }
+
     const current = ctx.draft()
 
     if (current?.text === before) {
@@ -320,6 +339,7 @@ export async function reloadFile(ctx: ReloadContext): Promise<void> {
         error: undefined,
         refreshError: undefined,
         stale: false,
+        refreshPending: false,
       })
     }
   } catch (error) {

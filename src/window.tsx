@@ -20,11 +20,11 @@ import {
   staleDraftKeys,
   type Draft,
 } from "./drafts"
-import { fileName, normalizeNewlines, textOf } from "./file"
+import { fileName, isFileMissing, normalizeNewlines, textOf } from "./file"
 import { reloadFile, saveFile } from "./operations"
 import { PanelView } from "./panel-view"
 import { createSaveQueue } from "./save-queue"
-import { decodeFileTab, fileTabId, LAUNCHER } from "./tabs"
+import { createTabCache, decodeFileTab, fileTabId, LAUNCHER } from "./tabs"
 import { createWatchRegistry, watchKey } from "./watches"
 
 export const setup: Plugin.Setup<typeof definition> = (ctx) => {
@@ -127,11 +127,20 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     reloadFile(operationTarget(session, screen, tabId, path))
 
   // Retain one view of the file: the first view syncs and starts the server watch, the last release stops it.
-  const retainWatch = (session: MountedSession, screen: SessionScreen, tabId: string, path: string) =>
-    watches.retain(watchKey(session.server.id, screen.file.root, path), draftKey(session, tabId), {
-      sync: () => screen.file.sync(path, { silent: true }),
+  const retainWatch = (session: MountedSession, screen: SessionScreen, tabId: string, path: string) => {
+    const key = draftKey(session, tabId)
+
+    return watches.retain(watchKey(session.server.id, screen.file.root, path), key, {
+      sync: async () => {
+        const force = drafts[key]?.refreshPending === true
+
+        await screen.file.sync(path, { force, silent: true })
+
+        if (force && drafts[key]) update(key, { refreshPending: false })
+      },
       unwatch: () => screen.file.unwatch(path),
     })
+  }
 
   // A tab can close without its editor ever mounting, so drop every view the tab retained.
   const releaseWatch = (session: MountedSession, tabId: string) =>
@@ -165,27 +174,34 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     ctx.layout.open(`${ctx.id}:${tabId}`, session)
   }
 
-  const fileTabs = new Map<string, PanelTab>()
+  const fileTabs = createTabCache<PanelTab>()
 
   const isDirty = (session: MountedSession, screen: SessionScreen, tabId: string, path: string) => {
-    const disk = normalizeNewlines(textOf(screen.file.get(path)?.content) ?? "")
+    const draft = drafts[draftKey(session, tabId)]
 
-    return isDirtyDraft(drafts[draftKey(session, tabId)], disk)
+    if (draft?.text === undefined) return false
+    if (draft.baseline !== undefined || draft.saved !== undefined) {
+      return draft.text !== (draft.baseline ?? draft.saved)
+    }
+
+    return draft.text !== normalizeNewlines(textOf(screen.file.get(path)?.content) ?? "")
   }
 
-  const fileTab = (path: string, screen: SessionScreen) => {
+  const fileTab = (path: string, screen: SessionScreen, missing: boolean) => {
     const id = fileTabId(path)
-    const existing = fileTabs.get(id)
+    const existing = fileTabs.get(screen, id)
 
-    if (existing) return existing
+    if (existing && existing.missing === missing) return existing
 
     const created: PanelTab = {
       id,
+      missing,
       get title() {
         return fileName(path)
       },
       label(state) {
-        const dirty = () => isDirty(state.session, screen, id, path)
+        const current = ctx.screen.current() ?? screen
+        const dirty = () => isDirty(state.session, current, id, path)
 
         return (
           <span style={{ display: "inline-flex", "align-items": "center", gap: "4px", "min-width": 0 }}>
@@ -216,7 +232,7 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
       closable: "compact",
     }
 
-    fileTabs.set(id, created)
+    fileTabs.set(screen, id, created)
 
     return created
   }
@@ -252,7 +268,9 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
         if (path === undefined || input.screen.file.absolute(input.screen.file.resolve(path))) return []
 
-        return [fileTab(path, input.screen)]
+        const missing = isFileMissing(input.screen.file.get(path), input.screen.file.missing(path))
+
+        return [fileTab(path, input.screen, missing)]
       })
     },
     render: (props) => (
@@ -288,7 +306,7 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
         ctx.toast.show({ title: ctx.t("editor.draftKept") })
       }
 
-      fileTabs.delete(input.tab.id)
+      fileTabs.delete(input.screen, input.tab.id)
 
       if (draft && !dirty) removeDrafts([key])
 

@@ -4,6 +4,11 @@ export function textOf(content: FileContent | undefined) {
   return content?.type === "text" ? content.content : undefined
 }
 
+/** Whether a file state or the file model's missing flag says the file no longer exists. */
+export function isFileMissing(state: { notFound?: boolean } | undefined, missing: boolean) {
+  return state?.notFound === true || missing
+}
+
 export function normalizeNewlines(text: string) {
   return text.replace(/\r\n?/g, "\n")
 }

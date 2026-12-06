@@ -31,6 +31,7 @@ export default {
   "editor.saveFailed": "Could not save the file.",
   "editor.refreshFailed": "Saved, but could not refresh the file. Reload to see the current contents.",
   "editor.changedAfterSave": "The file changed again after saving. Reload to see the current contents.",
+  "editor.changedOnDisk": "The file changed on disk. Reload to see the current contents.",
   "editor.encoding.title": "This file may not be valid UTF-8",
   "editor.encoding.description": "Saving writes it as UTF-8 and may change its bytes. Save anyway?",
   "editor.encoding.confirm": "Save anyway",

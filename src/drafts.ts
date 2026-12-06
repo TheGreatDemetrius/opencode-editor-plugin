@@ -36,6 +36,8 @@ export interface Draft {
   refreshError?: string
   /** Set when the disk no longer matches the text just written. */
   stale?: boolean
+  /** Set when a save finished while the screen moved, so the next mount should force a read. */
+  refreshPending?: boolean
 }
 
 export function draftKey(session: MountedSession, tabId: string) {

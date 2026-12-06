@@ -9,6 +9,7 @@ import {
   fileSize,
   folderOf,
   formatSize,
+  isFileMissing,
   isLargeFile,
   LARGE_FILE_THRESHOLD,
   normalizeNewlines,
@@ -31,6 +32,20 @@ describe("textOf", () => {
 
   test("returns undefined for a missing state", () => {
     expect(textOf(undefined)).toBeUndefined()
+  })
+})
+
+describe("isFileMissing", () => {
+  test("reports a notFound state", () => {
+    expect(isFileMissing({ notFound: true }, false)).toBe(true)
+  })
+
+  test("reports the file model's missing flag", () => {
+    expect(isFileMissing(undefined, true)).toBe(true)
+  })
+
+  test("keeps an existing file when neither says it is missing", () => {
+    expect(isFileMissing({ notFound: false }, false)).toBe(false)
   })
 })
 

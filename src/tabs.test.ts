@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { decodeFileTab, fileTabId, LAUNCHER } from "./tabs"
+import { createTabCache, decodeFileTab, fileTabId, LAUNCHER } from "./tabs"
 
 describe("fileTabId", () => {
   test("encodes path separators", () => {
@@ -12,6 +12,41 @@ describe("fileTabId", () => {
 
   test("encodes non-ASCII paths", () => {
     expect(fileTabId("日本語/ファイル.ts")).toBe("file:%E6%97%A5%E6%9C%AC%E8%AA%9E%2F%E3%83%95%E3%82%A1%E3%82%A4%E3%83%AB.ts")
+  })
+})
+
+describe("createTabCache", () => {
+  test("keys cached tabs by screen and id", () => {
+    const cache = createTabCache<string>()
+    const first = { id: "first" }
+    const second = { id: "second" }
+
+    cache.set(first, "file:a.ts", "a")
+
+    expect(cache.get(first, "file:a.ts")).toBe("a")
+    expect(cache.get(second, "file:a.ts")).toBeUndefined()
+  })
+
+  test("keeps the same entry for the same screen", () => {
+    const cache = createTabCache<string>()
+    const screen = { id: "screen" }
+
+    cache.set(screen, "file:a.ts", "a")
+
+    expect(cache.get(screen, "file:a.ts")).toBe("a")
+  })
+
+  test("deletes only from the given screen", () => {
+    const cache = createTabCache<string>()
+    const first = { id: "first" }
+    const second = { id: "second" }
+
+    cache.set(first, "file:a.ts", "a")
+    cache.set(second, "file:a.ts", "b")
+    cache.delete(first, "file:a.ts")
+
+    expect(cache.get(first, "file:a.ts")).toBeUndefined()
+    expect(cache.get(second, "file:a.ts")).toBe("b")
   })
 })
 

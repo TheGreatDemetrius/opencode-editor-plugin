@@ -2,7 +2,15 @@ import { createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { usePlugin, type MountedSession, type SessionScreen } from "@opencode/plugin/gui"
 import type { definition } from "./definition"
 import { draftKey, type Draft, type DraftErrorAction } from "./drafts"
-import { detectIndent, detectLineEnding, formatSize, normalizeNewlines, textOf, tooLargeToLoad } from "./file"
+import {
+  detectIndent,
+  detectLineEnding,
+  formatSize,
+  isFileMissing,
+  normalizeNewlines,
+  textOf,
+  tooLargeToLoad,
+} from "./file"
 
 export interface EditorProps {
   session: () => MountedSession
@@ -46,13 +54,24 @@ export function Editor(props: EditorProps) {
   }
 
   const status = createMemo<Status>(() => {
+    if (isFileMissing(state(), props.screen.file.missing(props.path))) return "missing"
+
     const content = state()?.content
 
     if (content) return content.type === "text" ? "ready" : "binary"
-    if (state()?.notFound || props.screen.file.missing(props.path)) return "missing"
     if (state()?.error) return "error"
 
     return "loading"
+  })
+
+  const loadError = createMemo(() => (status() === "ready" ? state()?.error : undefined))
+
+  const changedOnDisk = createMemo(() => {
+    const current = draft()
+
+    if (current?.text === undefined || current.baseline === undefined || current.stale || large()) return false
+
+    return disk() !== current.baseline
   })
 
   const message = () => {
@@ -186,6 +205,34 @@ export function Editor(props: EditorProps) {
       <Show when={offline() && status() === "ready"}>
         <div style={{ padding: "5px 10px", "font-size": "12px", color: "var(--text-weak)" }}>
           {ctx.t("editor.offline")}
+        </div>
+      </Show>
+      <Show when={loadError()}>
+        {(error) => (
+          <div
+            role="alert"
+            style={{
+              padding: "5px 10px",
+              "font-size": "12px",
+              color: "var(--text-weak)",
+              "border-bottom": "1px solid var(--border-weak-base)",
+            }}
+          >
+            {ctx.t("editor.loadFailed")} {error()}
+          </div>
+        )}
+      </Show>
+      <Show when={changedOnDisk()}>
+        <div
+          role="alert"
+          style={{
+            padding: "5px 10px",
+            "font-size": "12px",
+            color: "var(--text-weak)",
+            "border-bottom": "1px solid var(--border-weak-base)",
+          }}
+        >
+          {ctx.t("editor.changedOnDisk")}
         </div>
       </Show>
       <Show when={draft()?.refreshError}>
