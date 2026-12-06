@@ -1,8 +1,9 @@
-import { createMemo, Show } from "solid-js"
-import { createStore } from "solid-js/store"
+import { createEffect, createMemo, Show } from "solid-js"
+import { createStore, produce } from "solid-js/store"
 import { usePanel, usePlugin, type MountedSession, type PanelTab, type SessionScreen } from "@opencode/plugin/gui"
 import type { definition } from "./definition"
-import { draftKey, type Draft } from "./drafts"
+import { closedScopeKeys, draftKey, type Draft } from "./drafts"
+import { workspacePath } from "./file"
 import { Editor } from "./editor"
 import { Launcher } from "./launcher"
 import { resizeWidth, SPLIT_DEFAULT, SPLIT_MAIN, SPLIT_MAX, SPLIT_MIN } from "./split"
@@ -81,6 +82,20 @@ export function PanelView(props: PanelViewProps) {
   const sessionScope = () => `${props.session().key}\n${props.session().directory}`
   const mobilePath = () => mobilePaths[sessionScope()]
   const setMobilePath = (path: string | undefined) => setMobilePaths(sessionScope(), path)
+
+  // A closed session no longer needs its remembered mobile path.
+  createEffect(() => {
+    const sessions = ctx.sessions.list().map((session) => ({ key: session.key }))
+    const closed = closedScopeKeys(Object.keys(mobilePaths), sessions)
+
+    if (closed.length > 0) {
+      setMobilePaths(
+        produce((state) => {
+          for (const key of closed) delete state[key]
+        }),
+      )
+    }
+  })
 
   const target = createMemo<Target>(
     () => {
@@ -292,7 +307,16 @@ export function PanelView(props: PanelViewProps) {
                 <Launcher
                   session={() => props.session()}
                   screen={props.screen}
-                  openFile={(_session, screen, path) => setMobilePath(screen.file.resolve(path))}
+                  openFile={(_session, screen, rawPath) => {
+                    const path = workspacePath(screen.file, rawPath)
+
+                    if (path === undefined) {
+                      ctx.toast.show({ variant: "error", title: ctx.t("editor.outside") })
+                      return
+                    }
+
+                    setMobilePath(path)
+                  }}
                 />
               }
             >

@@ -15,13 +15,14 @@ import {
 import type { definition } from "./definition"
 import {
   activeKey,
+  closedScopeKeys,
   draftKey,
   isDirtyDraft,
   planDraftEviction,
   staleDraftKeys,
   type Draft,
 } from "./drafts"
-import { fileName, isFileMissing, normalizeNewlines, textOf } from "./file"
+import { fileName, isFileMissing, normalizeNewlines, textOf, workspacePath } from "./file"
 import { reloadFile, saveFile } from "./operations"
 import { PanelView } from "./panel-view"
 import { createSaveQueue } from "./save-queue"
@@ -77,8 +78,17 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
       directory: session.location?.directory,
     }))
     const entries = Object.entries(drafts).map(([key, draft]) => ({ key, draft }))
+    const closed = closedScopeKeys(Object.keys(active), sessions)
 
     removeDrafts(staleDraftKeys(entries, sessions))
+
+    if (closed.length > 0) {
+      setActive(
+        produce((state) => {
+          for (const key of closed) delete state[key]
+        }),
+      )
+    }
   })
 
   const operationTarget = (
@@ -157,9 +167,9 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     )
 
   const openFile = (session: MountedSession, screen: SessionScreen, rawPath: string) => {
-    const path = screen.file.resolve(rawPath)
+    const path = workspacePath(screen.file, rawPath)
 
-    if (screen.file.absolute(path)) {
+    if (path === undefined) {
       ctx.toast.show({ variant: "error", title: ctx.t("editor.outside") })
       return
     }

@@ -47,7 +47,7 @@ turn its GUI off.
    toast; reopening restores it.
 5. If the file changed on disk, **Save** offers overwrite or reload. A first save of a file that may not be valid UTF-8
    asks for confirmation and writes it back as UTF-8.
-6. Files over 200,000 characters stay out of the textarea until you choose **Load anyway**.
+6. Files over about 200,000 characters stay out of the textarea until you choose **Load anyway**.
 
 The list stays beside the editor while you switch files. The sidebar button shows or hides it; drag the divider to
 resize it, or double-click it for the default width. On a narrow window the panel keeps the search-and-edit flow.
@@ -68,8 +68,8 @@ detected indent, and `Escape` leaves the editor.
   no etag/precondition, so a write landing between the final read and the save is missed.
 - **Paths** are workspace-relative; `..`, absolute, and `file://` paths outside the workspace are rejected. Symlinks
   are not resolved, so this is not a symlink-safe sandbox.
-- **Line endings** (LF, CRLF, bare CR) are preserved; mixed files use the dominant style. A leading BOM and non-UTF-8
-  bytes are not guaranteed to round-trip.
+- **Line endings** (LF, CRLF, bare CR) are preserved; mixed files use the dominant style. A leading BOM is dropped on
+  save, and non-UTF-8 bytes are not guaranteed to round-trip.
 - **Limitations**: plain textarea (no syntax highlighting, LSP, or multi-cursor), no three-way merge, and no
   cancellable dirty-close prompt. The experimental write endpoint bypasses agent permissions. Requires a 2.4.x server.
 

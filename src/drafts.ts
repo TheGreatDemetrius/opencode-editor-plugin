@@ -49,6 +49,19 @@ export function activeKey(session: MountedSession) {
   return `${session.key}\n${session.directory}`
 }
 
+/** Keys of the form `${session.key}\n…` whose session is no longer open. */
+export function closedScopeKeys(keys: readonly string[], sessions: readonly { key: string }[]) {
+  if (sessions.length === 0) return []
+
+  const open = new Set(sessions.map((session) => session.key))
+
+  return keys.filter((key) => {
+    const split = key.lastIndexOf("\n")
+
+    return split === -1 || !open.has(key.slice(0, split))
+  })
+}
+
 /** Whether the draft has text that differs from the content it started from. */
 export function isDirtyDraft(draft: Draft | undefined, disk = "") {
   return draft?.text !== undefined && draft.text !== (draft.baseline ?? draft.saved ?? disk)

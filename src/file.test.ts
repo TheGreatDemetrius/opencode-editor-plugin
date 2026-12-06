@@ -15,6 +15,7 @@ import {
   normalizeNewlines,
   textOf,
   tooLargeToLoad,
+  workspacePath,
 } from "./file"
 
 describe("textOf", () => {
@@ -46,6 +47,21 @@ describe("isFileMissing", () => {
 
   test("keeps an existing file when neither says it is missing", () => {
     expect(isFileMissing({ notFound: false }, false)).toBe(false)
+  })
+})
+
+describe("workspacePath", () => {
+  const file = {
+    resolve: (path: string) => (path.startsWith("/") ? path : `src/${path}`),
+    absolute: (path: string) => path.startsWith("/"),
+  }
+
+  test("returns a path that stays inside the workspace", () => {
+    expect(workspacePath(file, "a.ts")).toBe("src/a.ts")
+  })
+
+  test("rejects a path that resolves outside the workspace", () => {
+    expect(workspacePath(file, "/etc/passwd")).toBeUndefined()
   })
 })
 

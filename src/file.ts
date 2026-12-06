@@ -1,4 +1,4 @@
-import type { FileContent } from "@opencode/plugin/gui"
+import type { FileContent, Files } from "@opencode/plugin/gui"
 
 export function textOf(content: FileContent | undefined) {
   return content?.type === "text" ? content.content : undefined
@@ -7,6 +7,13 @@ export function textOf(content: FileContent | undefined) {
 /** Whether a file state or the file model's missing flag says the file no longer exists. */
 export function isFileMissing(state: { notFound?: boolean } | undefined, missing: boolean) {
   return state?.notFound === true || missing
+}
+
+/** Resolves a picked path and returns it only when it stays inside the workspace. */
+export function workspacePath(file: Pick<Files, "resolve" | "absolute">, path: string) {
+  const resolved = file.resolve(path)
+
+  return file.absolute(resolved) ? undefined : resolved
 }
 
 export function normalizeNewlines(text: string) {
@@ -54,8 +61,9 @@ export function applyLineEnding(text: string, ending: LineEnding) {
 
 /**
  * Whether reading the file as UTF-8 may have changed its bytes.
- * Replacement characters indicate the server already lost bytes; a non-UTF-8
- * charset means the text may look fine but write back as different bytes.
+ * Replacement characters indicate the server already lost bytes; a distinct text can legitimately contain U+FFFD, so
+ * this warns once rather than refusing the save. A non-UTF-8 charset means the text may look fine but write back as
+ * different bytes. A leading BOM never reaches here: the host's decoder strips it, so saving drops it (see README).
  */
 export function encodingRisk(text: string, mimeType?: string) {
   if (text.includes("\uFFFD")) return true
@@ -106,6 +114,11 @@ export function detectIndent(text: string): "\t" | "  " {
 /** The size above which the editor asks before loading a text file into the textarea. */
 export const LARGE_FILE_THRESHOLD = 200_000
 
+/**
+ * The size the large-file threshold compares: the server's on-disk byte size when it reports one, otherwise the text
+ * length in UTF-16 code units. Text content keeps its bytes as a string, so the fallback is the unit the README calls
+ * characters (exact for BMP text, two per astral character).
+ */
 export function fileSize(content: FileContent | undefined) {
   if (!content) return undefined
   if (content.size !== undefined) return content.size

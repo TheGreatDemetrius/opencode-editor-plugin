@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import type { MountedSession } from "@opencode/plugin/gui"
 import {
   activeKey,
+  closedScopeKeys,
   draftKey,
   draftSize,
   isBusyDraft,
@@ -45,6 +46,28 @@ describe("activeKey", () => {
 
   test("separates the same session in different directories", () => {
     expect(activeKey(session("server\nsession", "/one"))).not.toBe(activeKey(session("server\nsession", "/two")))
+  })
+})
+
+describe("closedScopeKeys", () => {
+  test("keeps keys of open sessions", () => {
+    expect(closedScopeKeys(["server\na\n/work", "server\nb\n/work"], [{ key: "server\na" }, { key: "server\nb" }])).toEqual(
+      [],
+    )
+  })
+
+  test("drops keys of a closed session", () => {
+    expect(closedScopeKeys(["server\na\n/work", "server\nb\n/work"], [{ key: "server\na" }])).toEqual([
+      "server\nb\n/work",
+    ])
+  })
+
+  test("drops a key without a directory separator", () => {
+    expect(closedScopeKeys(["malformed"], [{ key: "server\na" }])).toEqual(["malformed"])
+  })
+
+  test("does not prune before the open sessions are known", () => {
+    expect(closedScopeKeys(["server\na\n/work"], [])).toEqual([])
   })
 })
 
