@@ -144,7 +144,10 @@ export async function saveFile(ctx: SaveContext): Promise<void> {
         lineEnding = detectLineEnding(checkedRaw)
       }
 
+      let prompted = false
+
       if (checked !== baseline) {
+        prompted = true
         const choice = await chooseConflict(ctx)
 
         if (!ctx.stillHere()) {
@@ -172,6 +175,7 @@ export async function saveFile(ctx: SaveContext): Promise<void> {
       }
 
       if (encodingRisk(checkedRaw, checkedMime) && !ctx.draft()?.encodingConfirmed) {
+        prompted = true
         const confirmed = await ctx.confirm({
           title: ctx.t("editor.encoding.title"),
           description: ctx.t("editor.encoding.description"),
@@ -196,7 +200,18 @@ export async function saveFile(ctx: SaveContext): Promise<void> {
         return
       }
 
-      // Re-read immediately before writing: a change during the dialogs must not be overwritten silently.
+      // `ctx.file()` is a cache, so a dialog may have left it stale: read from disk again before writing, or a change
+      // made while the dialog was open would go unnoticed and be overwritten. Without a dialog nothing ran since the
+      // sync above, so the cache is still current.
+      if (prompted) {
+        await ctx.sync({ force: true, silent: true })
+
+        if (!ctx.stillHere()) {
+          ctx.update({ saving: false })
+          return
+        }
+      }
+
       const finalState = ctx.file()
 
       if (finalState?.notFound) {

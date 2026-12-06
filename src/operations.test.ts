@@ -343,6 +343,60 @@ describe("saveFile", () => {
     expect(h.writes).toEqual(["mine"])
   })
 
+  test("re-reads the file after a conflict dialog", async () => {
+    const h = harness({
+      draft: { text: "mine", baseline: "old" },
+      file: text("old"),
+      onSync: (call, state) => {
+        if (call === 1) state.file = text("theirs")
+      },
+      choice: "overwrite",
+    })
+
+    await saveFile(h.target)
+
+    // Initial load, the re-read after the dialog, and the refresh after the write.
+    expect(h.syncs).toHaveLength(3)
+    expect(h.writes).toEqual(["mine"])
+  })
+
+  test("does not re-read before writing when no dialog appeared", async () => {
+    const h = harness({
+      draft: { text: "mine", baseline: "old" },
+      file: text("old"),
+    })
+
+    await saveFile(h.target)
+
+    // The cache was still current: the initial load and the refresh after the write are enough.
+    expect(h.syncs).toHaveLength(2)
+    expect(h.writes).toEqual(["mine"])
+  })
+
+  test("catches a disk change made while the conflict dialog was open", async () => {
+    let pending: FileStateLike | undefined
+
+    const h = harness({
+      draft: { text: "mine", baseline: "old" },
+      file: text("old"),
+      onSync: (call, state) => {
+        if (call === 1) state.file = text("theirs")
+        if (call === 2 && pending) state.file = pending
+      },
+      // The file changes on disk while the user reads the dialog; the cache still shows the pre-dialog content.
+      onSelect: () => {
+        pending = text("newer")
+      },
+      choice: "overwrite",
+    })
+
+    await saveFile(h.target)
+
+    // The re-read sees "newer", so the dialog opens again instead of overwriting it.
+    expect(h.selects).toHaveLength(2)
+    expect(h.writes).toEqual(["mine"])
+  })
+
   test("writes without another prompt when the file reverts before the write", async () => {
     const h = harness({
       draft: { text: "mine", baseline: "old" },
