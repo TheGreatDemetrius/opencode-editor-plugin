@@ -3,8 +3,27 @@
   "name": "opencode-editor-plugin",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Editable file tabs for OpenCode Desktop",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TheGreatDemetrius/opencode-editor-plugin.git"
+  },
+  "homepage": "https://github.com/TheGreatDemetrius/opencode-editor-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/TheGreatDemetrius/opencode-editor-plugin/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "editor",
+    "gui-plugin",
+    "solidjs"
+  ],
+  "engines": {
+    "bun": ">=1.4.0"
+  },
   "exports": {
     "./gui-experimental": "./dist/gui-experimental.cjs"
   },
@@ -19,7 +38,8 @@
     "check": "bun run typecheck && bun test && bun run build"
   },
   "dependencies": {
-    "@opencode/plugin": "2.4.5"
+    "@opencode/plugin": "2.4.5",
+    "effect": "4.1.0"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",

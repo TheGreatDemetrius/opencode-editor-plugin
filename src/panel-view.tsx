@@ -1,11 +1,11 @@
 import { createEffect, createMemo, Show } from "solid-js"
-import { createStore, produce } from "solid-js/store"
 import { usePanel, usePlugin, type MountedSession, type PanelTab, type SessionScreen } from "@opencode/plugin/gui"
 import type { definition } from "./definition"
 import { closedScopeKeys, draftKey, type Draft } from "./drafts"
 import { workspacePath } from "./file"
 import { Editor } from "./editor"
 import { Launcher } from "./launcher"
+import type { StoredCursor, UnsavedDraft } from "./persistence"
 import { resizeWidth, SPLIT_DEFAULT, SPLIT_MAIN, SPLIT_MAX, SPLIT_MIN } from "./split"
 import { decodeFileTab, fileTabId, LAUNCHER } from "./tabs"
 
@@ -20,6 +20,17 @@ export interface PanelViewProps {
   watch: (session: MountedSession, screen: SessionScreen, tabId: string, path: string) => () => void
   openFile: (session: MountedSession, screen: SessionScreen, path: string) => void
   pin: (session: MountedSession, tabId: string) => void
+  /** Writes the tab's draft now, for blur, Escape, and closing. */
+  flush: (key: string) => void
+  /** Merges this workspace's stored drafts back into memory. */
+  hydrate: (session: MountedSession) => void
+  cursor: (key: string) => StoredCursor | undefined
+  setCursor: (key: string, cursor: StoredCursor | undefined) => void
+  unsaved: () => UnsavedDraft[]
+  discard: (path: string) => void
+  restored: () => number
+  onDiscardAll: () => void
+  onDismissRestored: () => void
 }
 
 type Target =
@@ -78,22 +89,26 @@ const splitterStyle = {
 export function PanelView(props: PanelViewProps) {
   const ctx = usePlugin<typeof definition>()
   const panel = usePanel()
-  const [mobilePaths, setMobilePaths] = createStore<Record<string, string | undefined>>({})
   const sessionScope = () => `${props.session().key}\n${props.session().directory}`
-  const mobilePath = () => mobilePaths[sessionScope()]
-  const setMobilePath = (path: string | undefined) => setMobilePaths(sessionScope(), path)
+  const mobilePath = () => ctx.stores.prefs.value.mobilePaths?.[sessionScope()]
+  const setMobilePath = (path: string | undefined) => {
+    ctx.stores.prefs.update((draft) => {
+      const paths = (draft.mobilePaths ??= {})
+
+      if (path === undefined) delete paths[sessionScope()]
+      else paths[sessionScope()] = path
+    })
+  }
 
   // A closed session no longer needs its remembered mobile path.
   createEffect(() => {
     const sessions = ctx.sessions.list().map((session) => ({ key: session.key }))
-    const closed = closedScopeKeys(Object.keys(mobilePaths), sessions)
+    const closed = closedScopeKeys(Object.keys(ctx.stores.prefs.value.mobilePaths ?? {}), sessions)
 
     if (closed.length > 0) {
-      setMobilePaths(
-        produce((state) => {
-          for (const key of closed) delete state[key]
-        }),
-      )
+      ctx.stores.prefs.update((draft) => {
+        for (const key of closed) if (draft.mobilePaths) delete draft.mobilePaths[key]
+      })
     }
   })
 
@@ -196,6 +211,8 @@ export function PanelView(props: PanelViewProps) {
         openFile={props.openFile}
         active={activePath()}
         autofocus={target().kind === "launcher"}
+        unsaved={props.unsaved()}
+        onDiscard={props.discard}
       />
     </div>
   )
@@ -210,6 +227,48 @@ export function PanelView(props: PanelViewProps) {
         onClick={() => panel.sidebar.toggle()}
       />
     </ctx.ui.Tooltip>
+  )
+
+  const showDrafts = () => {
+    setMobilePath(undefined)
+
+    if (panel.placement() !== "mobile") {
+      ctx.layout.open(`${ctx.id}:${LAUNCHER}`, props.session(), { tab: "select" })
+    }
+  }
+
+  const restoredBanner = () => (
+    <Show when={props.restored() > 0}>
+      <div
+        role="status"
+        style={{
+          display: "flex",
+          "align-items": "center",
+          gap: "8px",
+          padding: "6px 10px",
+          "font-size": "12px",
+          color: "var(--text-weak)",
+          "border-bottom": "1px solid var(--border-weak-base)",
+          "flex-shrink": 0,
+        }}
+      >
+        <span style={{ flex: 1, "min-width": 0 }}>
+          {ctx.t("editor.restored", { count: props.restored() })}
+        </span>
+        <ctx.ui.Button size="small" variant="ghost" onClick={showDrafts}>
+          {ctx.t("editor.restored.show")}
+        </ctx.ui.Button>
+        <ctx.ui.Button size="small" variant="ghost" onClick={props.onDiscardAll}>
+          {ctx.t("editor.restored.discard")}
+        </ctx.ui.Button>
+        <ctx.ui.IconButton
+          icon="close"
+          label={ctx.t("editor.restored.dismiss")}
+          size="small"
+          onClick={props.onDismissRestored}
+        />
+      </div>
+    </Show>
   )
 
   const emptyView = () => (
@@ -245,6 +304,10 @@ export function PanelView(props: PanelViewProps) {
             reload={props.reload}
             watch={props.watch}
             pin={() => props.pin(props.session(), value.tabId)}
+            flush={() => props.flush(value.key)}
+            hydrate={() => props.hydrate(props.session())}
+            cursor={() => props.cursor(value.key)}
+            setCursor={(cursor) => props.setCursor(value.key, cursor)}
             sidebarOpened={panel.sidebar.opened()}
             onToggleSidebar={() => panel.sidebar.toggle()}
           />
@@ -294,6 +357,7 @@ export function PanelView(props: PanelViewProps) {
 
   return (
     <div style={{ display: "flex", "flex-direction": "column", height: "100%", "min-height": 0 }}>
+      {restoredBanner()}
       <Show
         when={panel.placement() === "mobile"}
         fallback={wideView()}
@@ -317,6 +381,8 @@ export function PanelView(props: PanelViewProps) {
 
                     setMobilePath(path)
                   }}
+                  unsaved={props.unsaved()}
+                  onDiscard={props.discard}
                 />
               }
             >
@@ -331,6 +397,10 @@ export function PanelView(props: PanelViewProps) {
                   save={props.save}
                   reload={props.reload}
                   watch={props.watch}
+                  flush={() => props.flush(draftKey(props.session(), fileTabId(path)))}
+                  hydrate={() => props.hydrate(props.session())}
+                  cursor={() => props.cursor(draftKey(props.session(), fileTabId(path)))}
+                  setCursor={(cursor) => props.setCursor(draftKey(props.session(), fileTabId(path)), cursor)}
                   openAnother={() => setMobilePath(undefined)}
                 />
               )}

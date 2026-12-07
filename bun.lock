@@ -6,6 +6,7 @@
       "name": "opencode-editor-plugin",
       "dependencies": {
         "@opencode/plugin": "2.4.5",
+        "effect": "4.1.0",
       },
       "devDependencies": {
         "@types/bun": "^1.4.5",

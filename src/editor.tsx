@@ -11,6 +11,7 @@ import {
   textOf,
   tooLargeToLoad,
 } from "./file"
+import type { StoredCursor } from "./persistence"
 
 export interface EditorProps {
   session: () => MountedSession
@@ -25,6 +26,13 @@ export interface EditorProps {
   watch: (session: MountedSession, screen: SessionScreen, tabId: string, path: string) => () => void
   /** Makes the tab permanent when the user first edits it, so the next preview does not replace their work. */
   pin?: () => void
+  /** Writes this tab's draft to storage now, rather than waiting for the debounce. */
+  flush?: () => void
+  /** Pulls a stored draft back into memory, e.g. after an evicted tab is reopened. */
+  hydrate?: () => void
+  /** The tab's last selection, kept in memory across remounts. */
+  cursor?: () => StoredCursor | undefined
+  setCursor?: (cursor: StoredCursor | undefined) => void
   /** Shown in the toolbar on narrow screens, where the file picker lives in this view rather than a tab. */
   openAnother?: () => void
   /** Whether the panel's file list is open; omit it when the panel has no inner sidebar. */
@@ -47,11 +55,16 @@ export function Editor(props: EditorProps) {
   const text = createMemo(() => draft()?.text ?? draft()?.saved ?? disk())
   const baseline = createMemo(() => draft()?.baseline ?? draft()?.saved ?? disk())
   const dirty = createMemo(() => draft()?.text !== undefined && draft()?.text !== baseline())
-  const large = createMemo(() => tooLargeToLoad(state()?.content, draft()?.loadAnyway === true))
+  const prefs = () => ctx.stores.prefs.value
+  const large = createMemo(() => tooLargeToLoad(state()?.content, draft()?.loadAnyway === true, prefs().largeFileLimit))
   const saving = () => draft()?.saving === true
   const reloading = () => draft()?.reloading === true
   const busy = () => saving() || reloading()
-  const indent = createMemo(() => detectIndent(textOf(state()?.content) ?? ""))
+  const indent = createMemo(() => {
+    const style = detectIndent(textOf(state()?.content) ?? "")
+
+    return style === "\t" ? "\t" : " ".repeat(prefs().tabSize)
+  })
   const outside = () => props.screen.file.absolute(props.path)
   const offline = () => {
     const server = props.session().server
@@ -131,17 +144,66 @@ export function Editor(props: EditorProps) {
   }
 
   const reloadNow = () => {
+    props.setCursor?.(undefined)
     void props.reload(props.session(), props.screen, props.tabId, props.path)
   }
 
   let releaseWatch: (() => void) | undefined
+  let element: HTMLTextAreaElement | undefined
+  let scrollTimer: ReturnType<typeof setTimeout> | undefined
+
+  const scrollKey = () => `${ctx.id}:editor:${props.tabId}`
+
+  const rememberCursor = (target: HTMLTextAreaElement) => {
+    props.setCursor?.({ start: target.selectionStart, end: target.selectionEnd })
+  }
+
+  // Scroll and selection return after a remount or a switch back to the tab; a reload clears the draft instead.
+  const restoreView = () => {
+    if (!element) return
+
+    const scroll = ctx.layout.scroll.get(props.session(), scrollKey())
+    const cursor = props.cursor?.()
+
+    if (scroll) {
+      element.scrollLeft = scroll.x
+      element.scrollTop = scroll.y
+    }
+
+    if (cursor && cursor.start <= element.value.length) {
+      element.selectionStart = cursor.start
+      element.selectionEnd = Math.min(cursor.end, element.value.length)
+    }
+  }
+
+  const saveScroll = () => {
+    scrollTimer = undefined
+
+    if (!element) return
+
+    ctx.layout.scroll.set(props.session(), scrollKey(), { x: element.scrollLeft, y: element.scrollTop })
+  }
+
+  const onScroll = () => {
+    if (scrollTimer !== undefined) return
+
+    scrollTimer = setTimeout(saveScroll, 100)
+  }
 
   onMount(() => {
+    props.hydrate?.()
     if (!outside()) releaseWatch = props.watch(props.session(), props.screen, props.tabId, props.path)
     if (dirty()) ensurePinned()
+
+    requestAnimationFrame(restoreView)
   })
 
   onCleanup(() => {
+    if (scrollTimer !== undefined) {
+      clearTimeout(scrollTimer)
+      saveScroll()
+    }
+
     releaseWatch?.()
     releaseWatch = undefined
   })
@@ -345,15 +407,28 @@ export function Editor(props: EditorProps) {
           }
         >
           <textarea
-            ref={(element) => {
+            ref={(target) => {
+              element = target
+
               requestAnimationFrame(() => {
                 // Take focus only when nothing else holds it: a session switch remounts this editor and must not
                 // pull focus out of the composer or another control.
-                if (element.isConnected && document.activeElement === document.body) element.focus({ preventScroll: true })
+                if (target.isConnected && document.activeElement === document.body) target.focus({ preventScroll: true })
+                restoreView()
               })
             }}
             value={text()}
-            onInput={(event) => input(event.currentTarget.value)}
+            onInput={(event) => {
+              input(event.currentTarget.value)
+              rememberCursor(event.currentTarget)
+            }}
+            onScroll={onScroll}
+            onSelect={(event) => rememberCursor(event.currentTarget)}
+            onKeyUp={(event) => rememberCursor(event.currentTarget)}
+            onBlur={(event) => {
+              rememberCursor(event.currentTarget)
+              props.flush?.()
+            }}
             onKeyDown={(event) => {
               // Let the IME finish its composition; Escape and Tab belong to it, not to the editor.
               if (event.isComposing) return
@@ -394,7 +469,7 @@ export function Editor(props: EditorProps) {
             aria-label={ctx.t("editor.label")}
             spellcheck={false}
             autocomplete="off"
-            wrap="soft"
+            wrap={prefs().wrap ? "soft" : "off"}
             style={{
               flex: 1,
               "min-height": 0,
@@ -410,9 +485,10 @@ export function Editor(props: EditorProps) {
               "font-size": "13px",
               "font-weight": 440,
               "line-height": "20px",
-              "tab-size": 2,
-              "white-space": "pre-wrap",
-              "overflow-wrap": "anywhere",
+              "tab-size": prefs().tabSize,
+              // `wrap="off"` alone does not win over this inline style, so the white-space has to follow the pref too.
+              "white-space": prefs().wrap ? "pre-wrap" : "pre",
+              "overflow-wrap": prefs().wrap ? "anywhere" : "normal",
               overflow: "auto",
               "box-sizing": "border-box",
             }}

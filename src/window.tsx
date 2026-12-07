@@ -1,4 +1,4 @@
-import { createEffect, Show } from "solid-js"
+import { createEffect, onCleanup, Show, untrack } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import {
   Command,
@@ -8,6 +8,7 @@ import {
   type IconName,
   type MountedSession,
   type PanelTab,
+  type Persisted,
   type Plugin,
   type SelectOptions,
   type SessionScreen,
@@ -19,12 +20,27 @@ import {
   draftKey,
   isDirtyDraft,
   planDraftEviction,
+  splitDraftKey,
   staleDraftKeys,
   type Draft,
 } from "./drafts"
 import { fileName, isFileMissing, normalizeNewlines, textOf, workspacePath } from "./file"
 import { reloadFile, saveFile } from "./operations"
 import { PanelView } from "./panel-view"
+import {
+  DraftsSchema,
+  EMPTY_DRAFTS,
+  PERSIST_DEBOUNCE,
+  decodeDrafts,
+  draftToStored,
+  mergeStoredDraft,
+  pruneStoredDrafts,
+  resolveStoredDraft,
+  type Drafts,
+  type StoredCursor,
+  type StoredDraft,
+  type UnsavedDraft,
+} from "./persistence"
 import { createSaveQueue } from "./save-queue"
 import { createTabCache, decodeFileTab, fileTabId, LAUNCHER } from "./tabs"
 import { createWatchRegistry, watchKey } from "./watches"
@@ -32,12 +48,62 @@ import { createWatchRegistry, watchKey } from "./watches"
 /** One render serves the file list and every file tab, so switching files keeps the list and its query mounted. */
 const GROUP = "editor"
 
+/** One workspace's durable draft store, opened once per server and directory. */
+interface PersistScope {
+  server: string
+  directory: string
+  store: Persisted<Drafts>
+  timer?: ReturnType<typeof setTimeout>
+  /** The JSON last written, so transient draft updates do not rewrite the same value. */
+  last?: string
+}
+
+/** A session from the list: its directory lives under `location` until it is mounted. */
+type PersistSession = Pick<MountedSession, "key" | "server"> & {
+  readonly directory?: string
+  readonly location?: MountedSession["location"]
+}
+
+const sessionDirectory = (session: PersistSession) => session.directory ?? session.location?.directory
+
+/** The workspace identity: the storage scope, and the key the restore count is kept under. */
+const scopeKey = (server: string, directory: string) => `${server}\n${directory}`
+
+/** One file inside a workspace, for save and clear tombstones. */
+const pathKey = (server: string, directory: string, path: string) => `${scopeKey(server, directory)}\n${path}`
+
+/** The server part of `${server id}\n${session id}`. */
+const serverOfSessionKey = (key: string) => {
+  const split = key.lastIndexOf("\n")
+
+  return split === -1 ? key : key.slice(0, split)
+}
+
 export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const [drafts, setDrafts] = createStore<Record<string, Draft>>({})
   const [active, setActive] = createStore<Record<string, string>>({})
+  // One restore count per workspace: the banner shows the drafts that came back after this run started.
+  const [restoredByScope, setRestoredByScope] = createStore<Record<string, number>>({})
+  const restoredScopes = new Set<string>()
+  const cursors = new Map<string, StoredCursor>()
+  /** When the text was last edited, so a non-text patch does not make a stale copy look newer. */
+  const editedAt = new Map<string, number>()
+  /** When a path was cleared or saved, so an untouched copy in another session cannot restore it. */
+  const clearedPaths = new Map<string, number>()
+  const persistScopes = new Map<string, PersistScope>()
   const saveQueue = createSaveQueue()
   const watches = createWatchRegistry()
   let draftCapWarned = false
+  let storageWarned = false
+  let storageLimitWarned = false
+  let disposed = false
+
+  const warnStorage = () => {
+    if (storageWarned) return
+
+    storageWarned = true
+    ctx.toast.show({ variant: "error", title: ctx.t("editor.storageFailed") })
+  }
 
   const removeDrafts = (keys: readonly string[]) => {
     if (keys.length === 0) return
@@ -47,6 +113,13 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
         for (const key of keys) delete state[key]
       }),
     )
+
+    // A removed clean draft drops its stored copy and its selection; the debounce coalesces the writes.
+    for (const key of keys) {
+      cursors.delete(key)
+      editedAt.delete(key)
+      schedulePersist(key)
+    }
   }
 
   const enforceDraftCap = (protectedKey: string) => {
@@ -62,13 +135,368 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   }
 
   const update = (key: string, patch: Partial<Draft>) => {
+    const now = Date.now()
+
     setDrafts(
       produce((state) => {
-        state[key] = { ...state[key], ...patch, updated: Date.now() }
+        state[key] = { ...state[key], ...patch, updated: now }
       }),
     )
 
+    const parts = splitDraftKey(key)
+    const path = parts === undefined ? undefined : decodeFileTab(parts.tabId)
+
+    if (parts !== undefined && path !== undefined) {
+      const target = pathKey(serverOfSessionKey(parts.sessionKey), parts.directory, path)
+
+      if (typeof patch.text === "string") {
+        // Only a text edit moves the edit time; saving, reloading, and watch syncs bump `updated` too.
+        editedAt.set(key, now)
+        clearedPaths.delete(target)
+      } else if ("text" in patch) {
+        editedAt.delete(key)
+        clearedPaths.set(target, now)
+      }
+    }
+
     enforceDraftCap(key)
+
+    // A finished save or reload owns the record: clear or refresh it at once instead of after the edit debounce.
+    if (patch.saving === false || patch.reloading === false) flushKey(key)
+    else schedulePersist(key)
+  }
+
+  const setCursor = (key: string, cursor: StoredCursor | undefined) => {
+    if (cursor === undefined) cursors.delete(key)
+    else cursors.set(key, cursor)
+  }
+
+  const scopeFor = (server: string, directory: string) => {
+    const key = scopeKey(server, directory)
+    const existing = persistScopes.get(key)
+
+    if (existing) return existing
+
+    try {
+      const store = ctx.storage.store("drafts", {
+        schema: DraftsSchema,
+        initial: EMPTY_DRAFTS,
+        scope: { server, directory },
+      })
+      const scope: PersistScope = { server, directory, store }
+
+      persistScopes.set(key, scope)
+
+      return scope
+    } catch {
+      warnStorage()
+
+      return undefined
+    }
+  }
+
+  const scopeForSession = (session: PersistSession) => {
+    const directory = sessionDirectory(session)
+
+    return directory === undefined ? undefined : scopeFor(session.server.id, directory)
+  }
+
+  const scopeForKey = (key: string) => {
+    const parts = splitDraftKey(key)
+
+    return parts === undefined
+      ? undefined
+      : scopeFor(serverOfSessionKey(parts.sessionKey), parts.directory)
+  }
+
+  /** Writes the workspace's dirty drafts, including ones from sessions that closed in this run. */
+  const flushScope = (scope: PersistScope) => {
+    if (scope.timer !== undefined) {
+      clearTimeout(scope.timer)
+      scope.timer = undefined
+    }
+
+    if (!scope.store.ready()) {
+      if (!disposed) scope.timer = setTimeout(() => flushScope(scope), PERSIST_DEBOUNCE)
+      return
+    }
+
+    const files = { ...decodeDrafts(scope.store.value).files }
+    const touched = new Set<string>()
+    /** The newest dirty copy per path, timed by when its text last changed. */
+    const latest = new Map<string, { updated: number; stored: StoredDraft }>()
+
+    for (const [key, draft] of Object.entries(drafts)) {
+      const parts = splitDraftKey(key)
+
+      if (
+        !parts ||
+        parts.directory !== scope.directory ||
+        serverOfSessionKey(parts.sessionKey) !== scope.server
+      ) {
+        continue
+      }
+
+      const path = decodeFileTab(parts.tabId)
+      if (path === undefined) continue
+
+      touched.add(path)
+
+      const stored = draftToStored(draft, cursors.get(key))
+      if (stored === undefined) continue
+
+      const updated = editedAt.get(key) ?? stored.updated
+      const current = latest.get(path)
+
+      if (current !== undefined && updated < current.updated) continue
+
+      // The same path can have a copy in two sessions. The copy whose text changed last is the one storage keeps.
+      latest.set(path, { updated, stored: stored.updated === updated ? stored : { ...stored, updated } })
+    }
+
+    const prefix = `${scopeKey(scope.server, scope.directory)}\n`
+
+    // A path whose draft was cleared before its debounce still needs its stored entry removed.
+    for (const key of clearedPaths.keys()) {
+      if (key.startsWith(prefix)) touched.add(key.slice(prefix.length))
+    }
+
+    for (const path of touched) {
+      const cleared = clearedPaths.get(pathKey(scope.server, scope.directory, path)) ?? 0
+      const stored = resolveStoredDraft(files[path], latest.get(path), cleared)
+
+      // A save, reload, or discard in one session also clears an untouched copy that another session still shows.
+      if (stored !== undefined) files[path] = stored
+      else delete files[path]
+    }
+
+    const pruned = pruneStoredDrafts(files)
+
+    if (Object.keys(pruned).length < Object.keys(files).length && !storageLimitWarned) {
+      storageLimitWarned = true
+      ctx.toast.show({ title: ctx.t("editor.storageLimit") })
+    }
+
+    const next: Drafts = { version: 1, files: pruned }
+    const serialized = JSON.stringify(next)
+
+    if (serialized === scope.last) return
+
+    try {
+      scope.last = serialized
+      scope.store.set(next)
+    } catch {
+      warnStorage()
+    }
+  }
+
+  const schedulePersist = (key: string, delay = PERSIST_DEBOUNCE) => {
+    const scope = scopeForKey(key)
+
+    if (!scope) return
+
+    if (scope.timer !== undefined) clearTimeout(scope.timer)
+
+    scope.timer = setTimeout(() => flushScope(scope), delay)
+  }
+
+  const flushKey = (key: string) => {
+    const scope = scopeForKey(key)
+
+    if (scope) flushScope(scope)
+  }
+
+  const hydrateScope = (scope: PersistScope, sessionKey: string) => {
+    const value = decodeDrafts(scope.store.value)
+    const prefix = `${sessionKey}\n${scope.directory}\n`
+    let added = 0
+
+    setDrafts(
+      produce((state) => {
+        for (const [path, stored] of Object.entries(value.files)) {
+          const cleared = clearedPaths.get(pathKey(scope.server, scope.directory, path))
+
+          // A save that finished while storage was loading is newer than the record being hydrated.
+          if (cleared !== undefined && stored.updated <= cleared) continue
+
+          const key = `${prefix}${fileTabId(path)}`
+          const next = mergeStoredDraft(state[key], stored)
+
+          if (!next) continue
+
+          state[key] = next
+          editedAt.set(key, stored.updated)
+          if (stored.cursor !== undefined) cursors.set(key, stored.cursor)
+          added += 1
+        }
+      }),
+    )
+
+    if (added > 0 && !restoredScopes.has(scopeKey(scope.server, scope.directory))) {
+      restoredScopes.add(scopeKey(scope.server, scope.directory))
+      setRestoredByScope(scopeKey(scope.server, scope.directory), added)
+    }
+  }
+
+  // A draft evicted from memory stays in storage; opening its tab asks for it back.
+  const hydrateSession = (session: MountedSession) => {
+    const scope = scopeForSession(session)
+
+    if (scope?.store.ready()) untrack(() => hydrateScope(scope, session.key))
+  }
+
+  // Storage loads asynchronously; every open workspace hydrates as soon as its store is ready.
+  createEffect(() => {
+    for (const session of ctx.sessions.list()) {
+      const scope = scopeForSession(session)
+
+      if (!scope || !scope.store.ready()) continue
+
+      untrack(() => hydrateScope(scope, session.key))
+    }
+  })
+
+  const unsavedFor = (session: MountedSession): UnsavedDraft[] => {
+    const rows = new Map<string, UnsavedDraft>()
+    const openSessions = new Set(
+      ctx.sessions
+        .list()
+        .filter(
+          (candidate) =>
+            candidate.server.id === session.server.id &&
+            sessionDirectory(candidate) === session.directory,
+        )
+        .map((candidate) => candidate.key),
+    )
+    const openPaths = new Set(
+      ctx.layout.stored(session).flatMap((id) => {
+        const path = decodeFileTab(id)
+
+        return path === undefined ? [] : [path]
+      }),
+    )
+
+    const known = new Set<string>()
+
+    for (const [key, draft] of Object.entries(drafts)) {
+      const parts = splitDraftKey(key)
+
+      if (
+        !parts ||
+        parts.directory !== session.directory ||
+        serverOfSessionKey(parts.sessionKey) !== session.server.id
+      ) {
+        continue
+      }
+
+      const path = decodeFileTab(parts.tabId)
+
+      if (path === undefined) continue
+
+      // Any in-memory draft, clean or dirty, is newer than what storage still holds for that path.
+      known.add(path)
+
+      if (!isDirtyDraft(draft)) continue
+
+      const updated = draft.updated ?? 0
+      const current = rows.get(path)
+
+      if (current && current.updated > updated) continue
+
+      rows.set(path, {
+        path,
+        updated,
+        size: (draft.text?.length ?? 0) * 2,
+        closed: !openSessions.has(parts.sessionKey),
+      })
+    }
+
+    const scope = persistScopes.get(scopeKey(session.server.id, session.directory))
+
+    for (const [path, stored] of Object.entries(decodeDrafts(scope?.store.value).files)) {
+      if (rows.has(path) || known.has(path)) continue
+
+      const cleared = clearedPaths.get(pathKey(session.server.id, session.directory, path))
+      if (cleared !== undefined && stored.updated <= cleared) continue
+
+      rows.set(path, {
+        path,
+        updated: stored.updated,
+        size: stored.text.length * 2,
+        closed: !openPaths.has(path),
+      })
+    }
+
+    return [...rows.values()].sort((a, b) => b.updated - a.updated)
+  }
+
+  const discardPath = (session: MountedSession, path: string) => {
+    removeDrafts(
+      Object.keys(drafts).filter((key) => {
+        const parts = splitDraftKey(key)
+
+        return (
+          parts !== undefined &&
+          parts.directory === session.directory &&
+          serverOfSessionKey(parts.sessionKey) === session.server.id &&
+          decodeFileTab(parts.tabId) === path
+        )
+      }),
+    )
+
+    const scope = scopeForSession(session)
+
+    if (!scope) return
+
+    // `update` waits for storage to load, so a discard before the store is ready does not replace other drafts.
+    scope.store.update((stored) => {
+      delete stored.files[path]
+    })
+    scope.last = undefined
+  }
+
+  const discardAll = (session: MountedSession) => {
+    removeDrafts(
+      Object.keys(drafts).filter((key) => {
+        const parts = splitDraftKey(key)
+
+        return (
+          parts !== undefined &&
+          parts.directory === session.directory &&
+          serverOfSessionKey(parts.sessionKey) === session.server.id
+        )
+      }),
+    )
+
+    const scope = scopeForSession(session)
+    const key = scopeKey(session.server.id, session.directory)
+
+    if (scope) {
+      scope.store.set(EMPTY_DRAFTS)
+      scope.last = JSON.stringify(EMPTY_DRAFTS)
+    }
+
+    // The workspace was just emptied, so a later hydrate in this run must not bring the banner back.
+    restoredScopes.add(key)
+    setRestoredByScope(key, 0)
+  }
+
+  const warnOtherSession = (session: MountedSession, path: string) => {
+    const prefix = `${activeKey(session)}\n`
+    const dirtyElsewhere = Object.entries(drafts).some(([key, draft]) => {
+      if (key.startsWith(prefix) || !isDirtyDraft(draft)) return false
+
+      const parts = splitDraftKey(key)
+
+      return (
+        parts !== undefined &&
+        parts.directory === session.directory &&
+        serverOfSessionKey(parts.sessionKey) === session.server.id &&
+        decodeFileTab(parts.tabId) === path
+      )
+    })
+
+    if (dirtyElsewhere) ctx.toast.show({ title: ctx.t("editor.otherSession") })
   }
 
   // A closed session or a moved workspace no longer needs its clean drafts; dirty work stays.
@@ -174,6 +602,7 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
       return
     }
 
+    warnOtherSession(session, path)
     ctx.layout.open(`${ctx.id}:${fileTabId(path)}`, session, { tab: "preview" })
   }
 
@@ -327,6 +756,19 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
         watch={retainWatch}
         openFile={openFile}
         pin={pin}
+        flush={flushKey}
+        hydrate={hydrateSession}
+        cursor={(key) => cursors.get(key)}
+        setCursor={setCursor}
+        unsaved={() => unsavedFor(props.session)}
+        discard={(path) => discardPath(props.session, path)}
+        restored={() =>
+          restoredByScope[scopeKey(props.session.server.id, props.session.directory)] ?? 0
+        }
+        onDiscardAll={() => discardAll(props.session)}
+        onDismissRestored={() =>
+          setRestoredByScope(scopeKey(props.session.server.id, props.session.directory), 0)
+        }
       />
     ),
     focus(input) {
@@ -351,6 +793,8 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
       fileTabs.delete(input.screen, input.tab.id)
 
       if (draft && !dirty) removeDrafts([key])
+
+      flushKey(key)
 
       releaseWatch(input.session, input.tab.id)
 
@@ -420,4 +864,18 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     order: 15,
     run: openLauncher,
   }))
+
+  // A quit or plugin reload can arrive before the debounce fires; write every ready workspace now.
+  onCleanup(() => {
+    disposed = true
+
+    for (const scope of persistScopes.values()) {
+      if (scope.store.ready()) {
+        flushScope(scope)
+      } else if (scope.timer !== undefined) {
+        clearTimeout(scope.timer)
+        scope.timer = undefined
+      }
+    }
+  })
 }

@@ -1,11 +1,14 @@
 # 📝 opencode-editor-plugin
 
+![The editor panel with the file list and an open README draft](preview.png)
+
 Edit workspace files in an editable tab in OpenCode Desktop. A third-party GUI plugin for the experimental
 `@opencode/plugin/gui` API.
 
 - **Edit file** (`Mod+Alt+E`) and a session panel menu item.
 - Debounced workspace file search.
 - A monospace editor with save, reload, unsaved indicators, and best-effort conflict detection.
+- Dirty drafts survive an app restart; the launcher lists them and can discard them.
 - Workspace-relative writes, binary-file handling, and a guard for very large files.
 - A search-and-edit flow on narrow windows that shares drafts with the wide layout.
 
@@ -44,7 +47,8 @@ turn its GUI off.
 2. Pick a workspace file. While a query runs, the list shows **Searching…**.
 3. Edit; **Save** / `Mod+S` writes the file, **Reload** discards the draft after confirming. The two cannot overlap.
 4. An outlined pencil marks a saved tab, a filled pencil an unsaved draft. Closing the tab keeps the draft and shows a
-   toast; reopening restores it.
+   toast; reopening restores it. Drafts are written to plugin storage after a short pause, so they come back after an
+   app restart, and the launcher lists them above the file tree.
 5. If the file changed on disk, **Save** offers overwrite or reload. A first save of a file that may not be valid UTF-8
    asks for confirmation and writes it back as UTF-8.
 6. Files over about 200,000 characters stay out of the textarea until you choose **Load anyway**.
@@ -56,11 +60,25 @@ The **Edit file** tab is a transient launcher: the next file replaces it, and cl
 panel. A preview tab is italic until the first edit keeps it; a missing file is struck through. `Tab` inserts the
 detected indent, and `Escape` leaves the editor.
 
+## ⌨️ Keys
+
+| Action | Shortcut |
+| --- | --- |
+| Open the file picker | `Mod+Alt+E` |
+| Save the active file | `Mod+S` |
+| Indent in the editor | `Tab` |
+| Leave the editor | `Escape` |
+
+`Mod` is `Cmd` on macOS and `Ctrl` elsewhere. The picker also opens from the session panel's `+` menu. File list and
+editor toolbar actions have no dedicated shortcuts: use the sidebar button to toggle the list and drag the divider to
+resize it.
+
 ## ⚠️ Behavior and caveats
 
-- **Drafts** live in memory: they survive tab switches and layout changes, not an app restart. Up to 20 drafts or ~10 MB
-  are retained, oldest clean first. Dirty and in-flight drafts are kept; a one-time warning appears when only they
-  remain.
+- **Drafts** live in memory for tab switches and in plugin storage for restarts. Memory keeps up to 20 drafts or ~10 MB,
+  oldest clean first; storage keeps up to 20 dirty drafts or ~2 MB per workspace. Dirty and in-flight drafts are kept; a
+  one-time warning appears when memory cannot make room. A save or reload deletes the stored copy, and **Discard all**
+  clears the workspace's stored drafts. If storage fails, the editor keeps working in memory and shows one warning.
 - **Watches** run only while an editor view for the file is mounted, and are reference-counted per workspace and path.
 - **Saves** use the session server's `experimental.file.write` (`POST /api/experimental/fs/write`), are serialized per
   session and path, and stay inside the workspace of the tab that started them.
@@ -90,6 +108,7 @@ src/
   split.ts       file list width and resize math
   tabs.ts        encoded tab ids
   drafts.ts      per-tab drafts and eviction
+  persistence.ts durable draft schema, merge, and limits
   file.ts        content, path, size, line-ending helpers
   i18n/en.ts     English copy
 ```

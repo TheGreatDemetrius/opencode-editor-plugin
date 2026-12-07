@@ -1,0 +1,219 @@
+import { describe, expect, test } from "bun:test"
+import { Schema } from "effect"
+import type { Draft } from "./drafts"
+import {
+  EMPTY_DRAFTS,
+  DraftsSchema,
+  decodeDrafts,
+  draftFromStored,
+  draftToStored,
+  lineEndingFromStored,
+  mergeStoredDraft,
+  pruneStoredDrafts,
+  resolveStoredDraft,
+  storedDraftSize,
+  storedLineEnding,
+  type Drafts,
+  type StoredDraft,
+} from "./persistence"
+
+const stored = (patch: Partial<StoredDraft> = {}): StoredDraft => ({
+  text: "mine",
+  baseline: "old",
+  updated: 2,
+  ...patch,
+})
+
+describe("draft schema", () => {
+  test("roundtrips the stored shape", () => {
+    const value: Drafts = {
+      version: 1,
+      files: {
+        "src/a.ts": {
+          text: "new",
+          baseline: "old",
+          lineEnding: "crlf",
+          encodingConfirmed: true,
+          updated: 4,
+          cursor: { start: 1, end: 3 },
+        },
+      },
+    }
+
+    expect(Schema.decodeSync(DraftsSchema)(Schema.encodeSync(DraftsSchema)(value))).toEqual(value)
+  })
+
+  test("reads an unknown version or a broken value as empty", () => {
+    expect(decodeDrafts({ version: 2, files: {} })).toEqual(EMPTY_DRAFTS)
+    expect(decodeDrafts({ version: 1, files: [] })).toEqual(EMPTY_DRAFTS)
+    expect(decodeDrafts("not a store")).toEqual(EMPTY_DRAFTS)
+    expect(decodeDrafts(undefined)).toEqual(EMPTY_DRAFTS)
+  })
+
+  test("keeps a valid value", () => {
+    const value = { version: 1 as const, files: {} }
+
+    expect(decodeDrafts(value)).toEqual(value)
+  })
+})
+
+describe("line endings", () => {
+  test("maps between the draft and stored forms", () => {
+    expect(storedLineEnding("\n")).toBe("lf")
+    expect(storedLineEnding("\r\n")).toBe("crlf")
+    expect(storedLineEnding("\r")).toBe("cr")
+    expect(lineEndingFromStored("lf")).toBe("\n")
+    expect(lineEndingFromStored("crlf")).toBe("\r\n")
+    expect(lineEndingFromStored("cr")).toBe("\r")
+    expect(lineEndingFromStored(undefined)).toBeUndefined()
+  })
+})
+
+describe("draftToStored", () => {
+  test("keeps a dirty draft with its format and cursor", () => {
+    expect(
+      draftToStored({ text: "mine", baseline: "old", lineEnding: "\r\n", encodingConfirmed: true, updated: 7 }, {
+        start: 1,
+        end: 2,
+      }),
+    ).toEqual({
+      text: "mine",
+      baseline: "old",
+      lineEnding: "crlf",
+      encodingConfirmed: true,
+      updated: 7,
+      cursor: { start: 1, end: 2 },
+    })
+  })
+
+  test("drops a clean draft and one that was just saved", () => {
+    expect(draftToStored({ text: "same", baseline: "same", updated: 1 })).toBeUndefined()
+    expect(draftToStored({ text: undefined, saved: "saved", updated: 1 })).toBeUndefined()
+    expect(draftToStored(undefined)).toBeUndefined()
+  })
+
+  test("keeps a draft cleared to empty text when it differs from its baseline", () => {
+    expect(draftToStored({ text: "", baseline: "old", updated: 1 })).toEqual({
+      text: "",
+      baseline: "old",
+      updated: 1,
+    })
+  })
+})
+
+describe("draftFromStored", () => {
+  test("restores the draft fields", () => {
+    expect(
+      draftFromStored({
+        text: "mine",
+        baseline: "old",
+        lineEnding: "cr",
+        encodingConfirmed: true,
+        updated: 2,
+      }),
+    ).toEqual({
+      text: "mine",
+      baseline: "old",
+      lineEnding: "\r",
+      encodingConfirmed: true,
+      updated: 2,
+    })
+  })
+})
+
+describe("mergeStoredDraft", () => {
+  test("installs a stored draft when memory has none", () => {
+    expect(mergeStoredDraft(undefined, stored())).toEqual(draftFromStored(stored()))
+  })
+
+  test("keeps a newer in-memory draft", () => {
+    const current: Draft = { text: "newer", baseline: "old", updated: 3 }
+
+    expect(mergeStoredDraft(current, stored({ updated: 2 }))).toBeUndefined()
+  })
+
+  test("takes a stored draft that changed after the in-memory one", () => {
+    const current: Draft = { text: "newer", baseline: "old", updated: 1 }
+
+    expect(mergeStoredDraft(current, stored({ updated: 2 }))).toEqual(draftFromStored(stored({ updated: 2 })))
+  })
+
+  test("does not restore a clean stored draft", () => {
+    expect(mergeStoredDraft(undefined, stored({ text: "same", baseline: "same" }))).toBeUndefined()
+    expect(mergeStoredDraft(undefined, stored({ text: "", baseline: undefined }))).toBeUndefined()
+  })
+
+  test("never replaces non-empty text with an empty stored draft", () => {
+    const current: Draft = { text: "keep me", baseline: "old", updated: 1 }
+
+    expect(mergeStoredDraft(current, stored({ text: "", updated: 9 }))).toBeUndefined()
+  })
+})
+
+describe("resolveStoredDraft", () => {
+  const candidate = (updated: number, patch: Partial<StoredDraft> = {}) => ({
+    updated,
+    stored: stored({ updated, ...patch }),
+  })
+
+  test("takes a local draft when there is no stored record", () => {
+    expect(resolveStoredDraft(undefined, candidate(2), 0)).toEqual(stored({ updated: 2 }))
+  })
+
+  test("keeps a newer stored record from another window", () => {
+    const current = stored({ updated: 5, text: "other" })
+
+    expect(resolveStoredDraft(current, candidate(2), 0)).toEqual(current)
+  })
+
+  test("writes the newer local draft", () => {
+    expect(resolveStoredDraft(stored({ updated: 1 }), candidate(3), 0)).toEqual(stored({ updated: 3 }))
+  })
+
+  test("a save clears the record it covered", () => {
+    expect(resolveStoredDraft(stored({ updated: 2 }), candidate(2), 3)).toBeUndefined()
+    expect(resolveStoredDraft(undefined, undefined, 3)).toBeUndefined()
+  })
+
+  test("a save does not clear a record changed after it", () => {
+    const current = stored({ updated: 5, text: "newer" })
+
+    expect(resolveStoredDraft(current, undefined, 3)).toEqual(current)
+  })
+
+  test("an edit after the save keeps the draft", () => {
+    expect(resolveStoredDraft(stored({ updated: 2 }), candidate(4), 3)).toEqual(stored({ updated: 4 }))
+  })
+})
+
+describe("pruneStoredDrafts", () => {
+  test("keeps everything under the caps", () => {
+    const files = { a: stored({ updated: 1 }), b: stored({ updated: 2 }) }
+
+    expect(pruneStoredDrafts(files, { maxFiles: 2, maxSize: 10_000 })).toEqual(files)
+  })
+
+  test("drops the oldest drafts over the file cap", () => {
+    const files = {
+      oldest: stored({ updated: 1 }),
+      middle: stored({ updated: 2 }),
+      newest: stored({ updated: 3 }),
+    }
+
+    expect(Object.keys(pruneStoredDrafts(files, { maxFiles: 2 }))).toEqual(["middle", "newest"])
+  })
+
+  test("drops a draft larger than the size cap", () => {
+    const big = stored({ text: "x".repeat(100), updated: 1 })
+
+    expect(pruneStoredDrafts({ big }, { maxFiles: 10, maxSize: storedDraftSize(big) - 1 })).toEqual({})
+  })
+
+  test("drops oldest drafts until the size cap is met", () => {
+    const old = stored({ text: "x".repeat(100), updated: 1 })
+    const fresh = stored({ text: "y", baseline: "z", updated: 2 })
+    const maxSize = storedDraftSize(fresh) + 10
+
+    expect(pruneStoredDrafts({ old, fresh }, { maxFiles: 10, maxSize })).toEqual({ fresh })
+  })
+})

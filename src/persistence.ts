@@ -1,0 +1,186 @@
+import { Schema } from "effect"
+import type { Draft } from "./drafts"
+import type { LineEnding } from "./file"
+
+/** The line ending as it is stored: the draft keeps the compact `lf` / `crlf` / `cr` form. */
+export type StoredLineEnding = "lf" | "crlf" | "cr"
+
+/** A text selection kept with a draft, as UTF-16 offsets into the draft. */
+export interface StoredCursor {
+  readonly start: number
+  readonly end: number
+}
+
+export const StoredDraft = Schema.Struct({
+  text: Schema.String,
+  baseline: Schema.optional(Schema.String),
+  lineEnding: Schema.optional(Schema.Literals(["lf", "crlf", "cr"])),
+  encodingConfirmed: Schema.optional(Schema.Boolean),
+  updated: Schema.Number,
+  cursor: Schema.optional(
+    Schema.Struct({
+      start: Schema.Number,
+      end: Schema.Number,
+    }),
+  ),
+})
+
+export const DraftsSchema = Schema.Struct({
+  version: Schema.Literal(1),
+  files: Schema.Record(Schema.String, StoredDraft),
+})
+
+export type StoredDraft = typeof StoredDraft.Type
+export type Drafts = typeof DraftsSchema.Type
+
+export const EMPTY_DRAFTS: Drafts = { version: 1, files: {} }
+
+/** One row of the launcher's unsaved list. */
+export interface UnsavedDraft {
+  /** Workspace-relative path. */
+  path: string
+  /** When the draft last changed. */
+  updated: number
+  /** Approximate draft text size in bytes, for the row's size label. */
+  size: number
+  /** The draft belongs to a session that is no longer open. */
+  closed?: boolean
+}
+
+/** Drafts beyond this count are not kept, matching the in-memory draft cap. */
+export const PERSIST_FILE_LIMIT = 20
+/** Storage is JSON over IPC, so it keeps less text than the in-memory draft store. */
+export const PERSIST_SIZE_LIMIT = 2 * 1024 * 1024
+/** Delay before a changed draft is written to storage. */
+export const PERSIST_DEBOUNCE = 700
+
+export function storedLineEnding(ending: LineEnding): StoredLineEnding {
+  if (ending === "\r\n") return "crlf"
+  if (ending === "\r") return "cr"
+
+  return "lf"
+}
+
+export function lineEndingFromStored(ending: StoredLineEnding | undefined): LineEnding | undefined {
+  if (ending === "crlf") return "\r\n"
+  if (ending === "cr") return "\r"
+
+  return ending === "lf" ? "\n" : undefined
+}
+
+/**
+ * The draft as storage keeps it. Clean drafts and drafts with no text are not stored: the file on disk is already the
+ * source of truth, and an absent entry is what makes a save or reload clear the stored draft.
+ */
+export function draftToStored(draft: Draft | undefined, cursor?: StoredCursor): StoredDraft | undefined {
+  if (draft?.text === undefined) return undefined
+  if (draft.text === (draft.baseline ?? draft.saved)) return undefined
+
+  return {
+    text: draft.text,
+    updated: draft.updated ?? Date.now(),
+    ...(draft.baseline !== undefined ? { baseline: draft.baseline } : {}),
+    ...(draft.lineEnding !== undefined ? { lineEnding: storedLineEnding(draft.lineEnding) } : {}),
+    ...(draft.encodingConfirmed !== undefined ? { encodingConfirmed: draft.encodingConfirmed } : {}),
+    ...(cursor !== undefined ? { cursor } : {}),
+  }
+}
+
+export function draftFromStored(stored: StoredDraft): Draft {
+  const draft: Draft = {
+    text: stored.text,
+    updated: stored.updated,
+  }
+
+  if (stored.baseline !== undefined) draft.baseline = stored.baseline
+  if (stored.lineEnding !== undefined) draft.lineEnding = lineEndingFromStored(stored.lineEnding)
+  if (stored.encodingConfirmed !== undefined) draft.encodingConfirmed = stored.encodingConfirmed
+
+  return draft
+}
+
+/** One in-memory draft's persisted form, with the time its text last changed rather than a later no-text patch. */
+export interface DraftCandidate {
+  readonly updated: number
+  readonly stored: StoredDraft
+}
+
+/**
+ * Picks the record a flush should keep for one path. A local candidate and the record already in storage compete by
+ * text-change time, so a newer write from another window is not overwritten. A clear or save at `cleared` removes the
+ * record unless something changed after it.
+ */
+export function resolveStoredDraft(
+  current: StoredDraft | undefined,
+  candidate: DraftCandidate | undefined,
+  cleared: number,
+): StoredDraft | undefined {
+  const newest =
+    candidate !== undefined && (current === undefined || candidate.updated >= current.updated)
+      ? candidate
+      : current !== undefined
+        ? { updated: current.updated, stored: current }
+        : undefined
+
+  return newest !== undefined && newest.updated >= cleared ? newest.stored : undefined
+}
+
+/** An estimate of the JSON storage an entry takes, in UTF-16 code units. */
+export function storedDraftSize(stored: StoredDraft) {
+  return ((stored.text.length + (stored.baseline?.length ?? 0)) * 2) + 80
+}
+
+/**
+ * Merges a stored draft into the in-memory one. A newer or equal in-memory draft wins, and an empty stored text never
+ * replaces a non-empty one: a corrupted or half-written entry must not erase work the user just typed. Returns the draft
+ * to install, or undefined when the stored entry should be ignored.
+ */
+export function mergeStoredDraft(current: Draft | undefined, stored: StoredDraft): Draft | undefined {
+  if (stored.baseline !== undefined && stored.text === stored.baseline) return undefined
+  if (stored.text === "" && stored.baseline === undefined) return undefined
+  if (current?.text !== undefined && (current.updated ?? 0) >= stored.updated) return undefined
+  if (stored.text === "" && current?.text) return undefined
+
+  return draftFromStored(stored)
+}
+
+/**
+ * Keeps the newest drafts under the file and size caps. Clean entries cannot reach here (`draftToStored` drops them),
+ * so the oldest draft is dropped first.
+ */
+export function pruneStoredDrafts(
+  files: Readonly<Record<string, StoredDraft>>,
+  options: { maxFiles?: number; maxSize?: number } = {},
+): Record<string, StoredDraft> {
+  const maxFiles = options.maxFiles ?? PERSIST_FILE_LIMIT
+  const maxSize = options.maxSize ?? PERSIST_SIZE_LIMIT
+  const entries = Object.entries(files)
+  const dropped = new Set<string>()
+
+  let size = entries.reduce((total, [, stored]) => total + storedDraftSize(stored), 0)
+  let count = entries.length
+
+  for (const [path, stored] of entries.slice().sort((a, b) => (a[1].updated ?? 0) - (b[1].updated ?? 0))) {
+    if (count <= maxFiles && size <= maxSize) break
+
+    dropped.add(path)
+    count -= 1
+    size -= storedDraftSize(stored)
+  }
+
+  return Object.fromEntries(entries.filter(([path]) => !dropped.has(path)))
+}
+
+/**
+ * Reads a stored value defensively: an older or unknown version, or a value that no longer decodes, reads as empty
+ * instead of failing the editor. A future version can migrate here when the schema changes.
+ */
+export function decodeDrafts(value: unknown): Drafts {
+  if (value === undefined || value === null) return EMPTY_DRAFTS
+
+  try {
+    return Schema.is(DraftsSchema)(value) ? (value as Drafts) : EMPTY_DRAFTS
+  } catch {
+    return EMPTY_DRAFTS
+  }
+}

@@ -7,6 +7,7 @@ import {
   type FileStateLike,
   type SaveContext,
 } from "./operations"
+import { draftToStored } from "./persistence"
 
 type Choice = "overwrite" | "reload" | null
 
@@ -107,6 +108,8 @@ describe("saveFile", () => {
     expect(h.state.draft?.saved).toBeUndefined()
     expect(h.state.draft?.saving).toBe(false)
     expect(h.state.draft?.error).toBeUndefined()
+    // The persisted record is derived from the draft, so a clean post-save draft leaves nothing to restore.
+    expect(draftToStored(h.state.draft)).toBeUndefined()
   })
 
   test("clears an earlier error after a successful save", async () => {

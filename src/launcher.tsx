@@ -4,9 +4,10 @@ import { createKeyed, usePlugin, type MountedSession, type SessionScreen } from 
 import { FileTree } from "@opencode/plugin/gui/file"
 import { Changes } from "@opencode/plugin/gui/review"
 import type { definition } from "./definition"
-import { fileName, folderOf } from "./file"
+import { fileName, folderOf, formatBytes } from "./file"
 import { moveHighlight, selectedHighlight } from "./launcher-nav"
 import { LauncherTree } from "./launcher-tree"
+import type { UnsavedDraft } from "./persistence"
 import { createFileSearch, type SearchSnapshot } from "./search"
 
 export interface LauncherProps {
@@ -17,6 +18,10 @@ export interface LauncherProps {
   active?: string
   /** Whether the search field takes focus when this launcher mounts; false while it sits beside an editor. */
   autofocus?: boolean
+  /** Dirty drafts of this workspace, shown above the tree. */
+  unsaved?: readonly UnsavedDraft[]
+  /** Removes a draft from memory and storage. */
+  onDiscard?: (path: string) => void
 }
 
 const hintStyle = { padding: "8px 10px", color: "var(--text-weak)", "font-size": "12px" }
@@ -154,6 +159,71 @@ export function Launcher(props: LauncherProps) {
     </Show>
   )
 
+  const unsavedRow = (entry: UnsavedDraft) => (
+    <div style={{ display: "flex", "align-items": "center", gap: "2px", "min-width": 0 }}>
+      <ctx.ui.Button variant="ghost" size="small" class="w-full" onClick={() => open(entry.path)}>
+        <span style={{ display: "flex", "flex-direction": "column", width: "100%", "text-align": "left", "min-width": 0 }}>
+          <span style={{ display: "flex", gap: "6px", "min-width": 0 }}>
+            <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>
+              {fileName(entry.path)}
+            </span>
+            <span style={{ color: "var(--text-weak)", "flex-shrink": 0 }}>{formatBytes(entry.size)}</span>
+          </span>
+          <span
+            style={{
+              color: "var(--text-weak)",
+              "font-size": "11px",
+              overflow: "hidden",
+              "text-overflow": "ellipsis",
+              "white-space": "nowrap",
+            }}
+          >
+            {folderOf(entry.path)}
+            {entry.updated > 0 ? ` · ${new Date(entry.updated).toLocaleString()}` : ""}
+          </span>
+        </span>
+      </ctx.ui.Button>
+      <Show when={props.onDiscard}>
+        {(discard) => (
+          <ctx.ui.Tooltip value={ctx.t("launcher.unsaved.discard")}>
+            <ctx.ui.IconButton
+              icon="outline-trash"
+              label={ctx.t("launcher.unsaved.discard")}
+              size="small"
+              onClick={() => discard()(entry.path)}
+            />
+          </ctx.ui.Tooltip>
+        )}
+      </Show>
+    </div>
+  )
+
+  const unsavedSection = () => {
+    const open = () => (props.unsaved ?? []).filter((entry) => !entry.closed)
+    const closed = () => (props.unsaved ?? []).filter((entry) => entry.closed)
+
+    return (
+      <Show when={(props.unsaved?.length ?? 0) > 0}>
+        <div
+          style={{
+            "border-bottom": "1px solid var(--border-weak-base)",
+            "padding-bottom": "4px",
+            "margin-bottom": "4px",
+          }}
+        >
+          <Show when={open().length > 0}>
+            <div style={{ ...hintStyle, "font-weight": 530 }}>{ctx.t("launcher.unsaved")}</div>
+            <For each={open()}>{(entry) => unsavedRow(entry)}</For>
+          </Show>
+          <Show when={closed().length > 0}>
+            <div style={{ ...hintStyle, "font-weight": 530 }}>{ctx.t("launcher.unsaved.closed")}</div>
+            <For each={closed()}>{(entry) => unsavedRow(entry)}</For>
+          </Show>
+        </div>
+      </Show>
+    )
+  }
+
   onCleanup(() => search.dispose())
 
   return (
@@ -170,6 +240,7 @@ export function Launcher(props: LauncherProps) {
         />
       </div>
       <div style={{ flex: 1, "min-height": 0, "overflow-y": "auto", padding: "4px 6px" }} data-scrollable="true">
+        {unsavedSection()}
         <Show when={fileTree()} fallback={fallbackResults()}>
           {(tree) => (
             <Show

@@ -51,6 +51,30 @@ export function activeKey(session: MountedSession) {
   return `${session.key}\n${session.directory}`
 }
 
+export interface DraftKeyParts {
+  sessionKey: string
+  directory: string
+  tabId: string
+}
+
+/**
+ * Splits a `draftKey` back into its session, directory and tab. The tab id is after the last newline and the directory
+ * between the last two, so a session key that itself contains a newline (a server and session id) stays intact.
+ */
+export function splitDraftKey(key: string): DraftKeyParts | undefined {
+  const tab = key.lastIndexOf("\n")
+  if (tab === -1) return undefined
+
+  const directory = key.lastIndexOf("\n", tab - 1)
+  if (directory === -1) return undefined
+
+  return {
+    sessionKey: key.slice(0, directory),
+    directory: key.slice(directory + 1, tab),
+    tabId: key.slice(tab + 1),
+  }
+}
+
 /** Keys of the form `${session.key}\n…` whose session is no longer open. */
 export function closedScopeKeys(keys: readonly string[], sessions: readonly { key: string }[]) {
   if (sessions.length === 0) return []

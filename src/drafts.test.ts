@@ -8,6 +8,7 @@ import {
   isBusyDraft,
   isDirtyDraft,
   planDraftEviction,
+  splitDraftKey,
   staleDraftKeys,
 } from "./drafts"
 
@@ -46,6 +47,29 @@ describe("activeKey", () => {
 
   test("separates the same session in different directories", () => {
     expect(activeKey(session("server\nsession", "/one"))).not.toBe(activeKey(session("server\nsession", "/two")))
+  })
+})
+
+describe("splitDraftKey", () => {
+  test("splits the session, directory, and tab from a key", () => {
+    expect(splitDraftKey(draftKey(session("server\none", "/work"), "file:a.ts"))).toEqual({
+      sessionKey: "server\none",
+      directory: "/work",
+      tabId: "file:a.ts",
+    })
+  })
+
+  test("keeps a directory with a nested path intact", () => {
+    expect(splitDraftKey("server\none\n/work/sub\nfile:a.ts")).toEqual({
+      sessionKey: "server\none",
+      directory: "/work/sub",
+      tabId: "file:a.ts",
+    })
+  })
+
+  test("rejects a key without a session and directory", () => {
+    expect(splitDraftKey("file:a.ts")).toBeUndefined()
+    expect(splitDraftKey("server\nfile:a.ts")).toBeUndefined()
   })
 })
 

@@ -141,14 +141,16 @@ export function tooLargeToLoad(
   return !loadAnyway && isLargeFile(content, threshold)
 }
 
-export function formatSize(content: FileContent | undefined) {
-  const size = fileSize(content)
-
+export function formatBytes(size: number | undefined) {
   if (size === undefined) return ""
   if (size >= 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(1)} MB`
   if (size >= 1024) return `${Math.ceil(size / 1024)} KB`
 
   return `${size} B`
+}
+
+export function formatSize(content: FileContent | undefined) {
+  return formatBytes(fileSize(content))
 }
 
 export function fileName(path: string) {
