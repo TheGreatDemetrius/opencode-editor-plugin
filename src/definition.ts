@@ -11,7 +11,8 @@ export const Prefs = Schema.Struct({
 })
 
 export const DEFAULT_PREFS: typeof Prefs.Type = {
-  wrap: false,
+  // Soft wrap by default: prose files and long lines stay readable in the narrow panel without horizontal scrolling.
+  wrap: true,
   tabSize: 2,
   largeFileLimit: 200_000,
 }

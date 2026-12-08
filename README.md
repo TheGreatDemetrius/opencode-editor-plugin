@@ -7,7 +7,7 @@ Edit workspace files in an editable tab in OpenCode Desktop. A third-party GUI p
 
 - **Edit file** (`Mod+Alt+E`) and a session panel menu item.
 - Debounced workspace file search.
-- A monospace editor with save, reload, unsaved indicators, and best-effort conflict detection.
+- A soft-wrapped monospace editor with save, reload, unsaved indicators, and best-effort conflict detection.
 - Dirty drafts survive an app restart; the launcher lists them and can discard them after confirming.
 - Workspace-relative writes, binary-file handling, and a guard for very large files.
 - A search-and-edit flow on narrow windows that shares drafts with the wide layout.
@@ -58,8 +58,8 @@ The list stays beside the editor while you switch files. The sidebar button show
 resize it, or double-click it for the default width. On a narrow window the panel keeps the search-and-edit flow.
 
 The **Edit file** tab is a transient launcher: the next file replaces it, and closing the last file tab closes the
-panel. A preview tab is italic until the first edit keeps it; a missing file is struck through. `Tab` inserts the
-detected indent, and `Escape` leaves the editor.
+panel. A preview tab is italic until the first edit keeps it; a missing file is struck through. Long lines soft-wrap to
+the panel width instead of scrolling sideways. `Tab` inserts the detected indent, and `Escape` leaves the editor.
 
 ## ⌨️ Keys
 
