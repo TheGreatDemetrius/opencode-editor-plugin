@@ -40,7 +40,7 @@ src/
   editor.tsx      toolbar, large-file gate, textarea, cursor/scroll restoration
   launcher.tsx    file picker view (search results, unsaved drafts, keyboard nav)
   launcher-tree.tsx  file tree portion of the picker
-  i18n/en.ts      all user-facing copy (satisfies Record<string, string>)
+  i18n/{en,ru}.ts all user-facing copy; Russian must cover every English key
   operations.ts   save/reload flows (conflict + encoding prompts, stale-result guards)
   save-queue.ts   per-key async serialization
   watches.ts      reference-counted file watches per server/root/path
@@ -85,8 +85,9 @@ be imported by `bun test` without a browser or plugin host.
   20 drafts / ~2 MB per workspace, written after a 700 ms debounce. Saved/reloaded/discarded drafts clear their stored
   copy. Only one warning per failure/limit is shown. **Discard all** in the restore banner removes only drafts hydrated
   from an earlier run (`Draft.restored`) and never one with a save or reload in flight; per-draft discard confirms first.
-- **All copy goes through i18n.** Add strings to `src/i18n/en.ts` and read them with `ctx.t("…")`; update the README
-  when user-visible behavior changes.
+- **All copy goes through i18n.** Add strings to `src/i18n/en.ts`, translate them in `src/i18n/ru.ts`, and read them
+  with `ctx.t("…")`; the type check requires every English key to have a Russian one. Update the README when
+  user-visible behavior changes.
 - **The plugin must degrade gracefully** when the server is offline/incompatible, the file is missing, binary, outside
   the workspace, over the large-file limit, non-UTF-8, or changed concurrently. These states are represented in
   `Draft`/`FileStateLike` and rendered by `editor.tsx`/`panel-view.tsx`.

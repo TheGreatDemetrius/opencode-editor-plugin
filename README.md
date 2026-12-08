@@ -6,6 +6,7 @@ Edit workspace files in an editable tab in OpenCode Desktop. A third-party GUI p
 `@opencode/plugin/gui` API.
 
 - **Edit file** (`Mod+Alt+E`) and a session panel menu item.
+- Interface copy follows the app language: English and Russian catalogs.
 - Debounced workspace file search.
 - A soft-wrapped monospace editor with save, reload, unsaved indicators, and best-effort conflict detection.
 - Dirty drafts survive an app restart; the launcher lists them and can discard them after confirming.

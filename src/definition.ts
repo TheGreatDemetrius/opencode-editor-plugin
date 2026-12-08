@@ -1,6 +1,7 @@
 import { Store, Plugin } from "@opencode/plugin/gui"
 import { Schema } from "effect"
 import en from "./i18n/en"
+import ru from "./i18n/ru"
 
 export const Prefs = Schema.Struct({
   wrap: Schema.Boolean,
@@ -18,7 +19,7 @@ export const DEFAULT_PREFS: typeof Prefs.Type = {
 }
 
 export const definition = Plugin.define({
-  i18n: { en },
+  i18n: { en, ru },
   stores: {
     // Loaded before setup, so `ctx.stores.prefs.value` is always available in the window.
     prefs: Store.global(Prefs, DEFAULT_PREFS),
