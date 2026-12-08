@@ -7,6 +7,7 @@ import { Editor } from "./editor"
 import { Launcher } from "./launcher"
 import type { StoredCursor, UnsavedDraft } from "./persistence"
 import { resizeWidth, SPLIT_DEFAULT, SPLIT_MAIN, SPLIT_MAX, SPLIT_MIN } from "./split"
+import { toolbarStyle } from "./styles"
 import { decodeFileTab, fileTabId, LAUNCHER } from "./tabs"
 
 export interface PanelViewProps {
@@ -45,15 +46,6 @@ const sameTarget = (a: Target, b: Target) => {
 
   return a.key === b.key && a.path === b.path
 }
-
-const toolbarStyle = {
-  display: "flex",
-  "align-items": "center",
-  gap: "10px",
-  padding: "10px 12px",
-  "border-bottom": "1px solid var(--border-weak-base)",
-  "flex-shrink": 0,
-} as const
 
 const placeholderStyle = {
   flex: 1,

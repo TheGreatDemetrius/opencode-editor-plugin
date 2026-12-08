@@ -1,4 +1,5 @@
 import { createMemo, onCleanup, onMount, Show } from "solid-js"
+import type { ParentProps } from "solid-js"
 import { usePlugin, type MountedSession, type SessionScreen } from "@opencode/plugin/gui"
 import type { definition } from "./definition"
 import { draftKey, type Draft, type DraftErrorAction } from "./drafts"
@@ -11,7 +12,9 @@ import {
   textOf,
   tooLargeToLoad,
 } from "./file"
+import { isDirtyDraft } from "./drafts"
 import type { StoredCursor } from "./persistence"
+import { toolbarStyle } from "./styles"
 
 export interface EditorProps {
   session: () => MountedSession
@@ -46,6 +49,20 @@ type Status = "loading" | "ready" | "missing" | "binary" | "error"
 const isSaveShortcut = (event: KeyboardEvent) =>
   (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "s"
 
+const alertStyle = {
+  padding: "5px 10px",
+  "font-size": "12px",
+  color: "var(--text-weak)",
+  "border-bottom": "1px solid var(--border-weak-base)",
+} as const
+
+/** One notice row above the textarea; the editor reports several kinds of failure this way. */
+const Alert = (props: ParentProps) => (
+  <div role="alert" style={alertStyle}>
+    {props.children}
+  </div>
+)
+
 export function Editor(props: EditorProps) {
   const ctx = usePlugin<typeof definition>()
   const key = createMemo(() => draftKey(props.session(), props.tabId))
@@ -53,8 +70,7 @@ export function Editor(props: EditorProps) {
   const draft = () => props.drafts[key()]
   const disk = createMemo(() => normalizeNewlines(textOf(state()?.content) ?? ""))
   const text = createMemo(() => draft()?.text ?? draft()?.saved ?? disk())
-  const baseline = createMemo(() => draft()?.baseline ?? draft()?.saved ?? disk())
-  const dirty = createMemo(() => draft()?.text !== undefined && draft()?.text !== baseline())
+  const dirty = createMemo(() => isDirtyDraft(draft(), disk()))
   const prefs = () => ctx.stores.prefs.value
   const large = createMemo(() => tooLargeToLoad(state()?.content, draft()?.loadAnyway === true, prefs().largeFileLimit))
   const saving = () => draft()?.saving === true
@@ -215,16 +231,7 @@ export function Editor(props: EditorProps) {
       data-opencode-editor="true"
       style={{ display: "flex", "flex-direction": "column", height: "100%", "min-height": 0 }}
     >
-      <div
-        style={{
-          display: "flex",
-          "align-items": "center",
-          gap: "10px",
-          padding: "10px 12px",
-          "border-bottom": "1px solid var(--border-weak-base)",
-          "flex-shrink": 0,
-        }}
-      >
+      <div style={toolbarStyle}>
         <Show when={props.onToggleSidebar}>
           {(onToggleSidebar) => (
             <ctx.ui.Tooltip
@@ -296,73 +303,29 @@ export function Editor(props: EditorProps) {
       </Show>
       <Show when={loadError()}>
         {(error) => (
-          <div
-            role="alert"
-            style={{
-              padding: "5px 10px",
-              "font-size": "12px",
-              color: "var(--text-weak)",
-              "border-bottom": "1px solid var(--border-weak-base)",
-            }}
-          >
+          <Alert>
             {ctx.t("editor.loadFailed")} {error()}
-          </div>
+          </Alert>
         )}
       </Show>
       <Show when={changedOnDisk()}>
-        <div
-          role="alert"
-          style={{
-            padding: "5px 10px",
-            "font-size": "12px",
-            color: "var(--text-weak)",
-            "border-bottom": "1px solid var(--border-weak-base)",
-          }}
-        >
-          {ctx.t("editor.changedOnDisk")}
-        </div>
+        <Alert>{ctx.t("editor.changedOnDisk")}</Alert>
       </Show>
       <Show when={draft()?.refreshError}>
         {(error) => (
-          <div
-            role="alert"
-            style={{
-              padding: "5px 10px",
-              "font-size": "12px",
-              color: "var(--text-weak)",
-              "border-bottom": "1px solid var(--border-weak-base)",
-            }}
-          >
+          <Alert>
             {ctx.t("editor.refreshFailed")} {error()}
-          </div>
+          </Alert>
         )}
       </Show>
       <Show when={draft()?.stale}>
-        <div
-          role="alert"
-          style={{
-            padding: "5px 10px",
-            "font-size": "12px",
-            color: "var(--text-weak)",
-            "border-bottom": "1px solid var(--border-weak-base)",
-          }}
-        >
-          {ctx.t("editor.changedAfterSave")}
-        </div>
+        <Alert>{ctx.t("editor.changedAfterSave")}</Alert>
       </Show>
       <Show when={draft()?.error}>
         {(error) => (
-          <div
-            role="alert"
-            style={{
-              padding: "5px 10px",
-              "font-size": "12px",
-              color: "var(--text-weak)",
-              "border-bottom": "1px solid var(--border-weak-base)",
-            }}
-          >
+          <Alert>
             {errorLabel(error().action)} {error().message}
-          </div>
+          </Alert>
         )}
       </Show>
       <Show

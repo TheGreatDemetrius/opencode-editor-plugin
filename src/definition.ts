@@ -5,7 +5,6 @@ import en from "./i18n/en"
 export const Prefs = Schema.Struct({
   wrap: Schema.Boolean,
   tabSize: Schema.Number,
-  autosave: Schema.Boolean,
   largeFileLimit: Schema.Number,
   /** The last file the narrow layout showed, by session scope. */
   mobilePaths: Schema.optional(Schema.Record(Schema.String, Schema.String)),
@@ -14,7 +13,6 @@ export const Prefs = Schema.Struct({
 export const DEFAULT_PREFS: typeof Prefs.Type = {
   wrap: false,
   tabSize: 2,
-  autosave: false,
   largeFileLimit: 200_000,
 }
 

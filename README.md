@@ -44,7 +44,8 @@ turn its GUI off.
 ## 🚀 Use
 
 1. Open a session, then press `Mod+Alt+E` or choose **Edit file** from the side panel's `+` menu.
-2. Pick a workspace file. While a query runs, the list shows **Searching…**.
+2. Pick a workspace file. While a query runs, the list shows **Searching…**; pressing Enter then opens the first
+   result once that search settles.
 3. Edit; **Save** / `Mod+S` writes the file, **Reload** discards the draft after confirming. The two cannot overlap.
 4. An outlined pencil marks a saved tab, a filled pencil an unsaved draft. Closing the tab keeps the draft and shows a
    toast; reopening restores it. Drafts are written to plugin storage after a short pause, so they come back after an
@@ -91,25 +92,3 @@ resize it.
   save, and non-UTF-8 bytes are not guaranteed to round-trip.
 - **Limitations**: plain textarea (no syntax highlighting, LSP, or multi-cursor), no three-way merge, and no
   cancellable dirty-close prompt. The experimental write endpoint bypasses agent permissions. Requires a 2.4.x server.
-
-## 🗂️ Layout
-
-```
-src/
-  gui.tsx        bundle entry (Plugin.define)
-  definition.ts  shared declarations
-  window.tsx     panel, commands, menu item, save/reload wiring
-  operations.ts  save/reload state machine
-  save-queue.ts  per-file save serialization
-  watches.ts     reference-counted file watches
-  search.ts      debounced search state
-  panel-view.tsx tabs / file list and editor split
-  editor.tsx     toolbar, large-file guard, textarea
-  launcher.tsx   workspace file search
-  split.ts       file list width and resize math
-  tabs.ts        encoded tab ids
-  drafts.ts      per-tab drafts and eviction
-  persistence.ts durable draft schema, merge, and limits
-  file.ts        content, path, size, line-ending helpers
-  i18n/en.ts     English copy
-```

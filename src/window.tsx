@@ -26,6 +26,15 @@ import {
   staleDraftKeys,
   type Draft,
 } from "./drafts"
+import {
+  collectUnsaved,
+  pathKey,
+  planScopeFlush,
+  planScopeHydration,
+  scopeKey,
+  serverOfSessionKey,
+  writeScopeDrafts,
+} from "./draft-scope"
 import { fileName, isFileMissing, normalizeNewlines, textOf, workspacePath } from "./file"
 import { reloadFile, saveFile } from "./operations"
 import { PanelView } from "./panel-view"
@@ -34,14 +43,8 @@ import {
   EMPTY_DRAFTS,
   PERSIST_DEBOUNCE,
   decodeDrafts,
-  draftToStored,
-  mergeStoredDraft,
-  pruneStoredDrafts,
-  resolveStoredDraft,
-  writeStoredDrafts,
   type Drafts,
   type StoredCursor,
-  type StoredDraft,
   type UnsavedDraft,
 } from "./persistence"
 import { createSaveQueue, saveQueueKey } from "./save-queue"
@@ -68,19 +71,6 @@ type PersistSession = Pick<MountedSession, "key" | "server"> & {
 }
 
 const sessionDirectory = (session: PersistSession) => session.directory ?? session.location?.directory
-
-/** The workspace identity: the storage scope, and the key the restore count is kept under. */
-const scopeKey = (server: string, directory: string) => `${server}\n${directory}`
-
-/** One file inside a workspace, for save and clear tombstones. */
-const pathKey = (server: string, directory: string, path: string) => `${scopeKey(server, directory)}\n${path}`
-
-/** The server part of `${server id}\n${session id}`. */
-const serverOfSessionKey = (key: string) => {
-  const split = key.lastIndexOf("\n")
-
-  return split === -1 ? key : key.slice(0, split)
-}
 
 export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const [drafts, setDrafts] = createStore<Record<string, Draft>>({})
@@ -228,66 +218,27 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
       return
     }
 
-    const files = { ...decodeDrafts(scope.store.value).files }
-    const touched = new Set<string>()
-    /** The newest dirty copy per path, timed by when its text last changed. */
-    const latest = new Map<string, { updated: number; stored: StoredDraft }>()
+    const plan = planScopeFlush({
+      scope,
+      entries: Object.entries(drafts).map(([key, draft]) => ({ key, draft })),
+      stored: decodeDrafts(scope.store.value).files,
+      cursor: (key) => cursors.get(key),
+      editedAt: (key) => editedAt.get(key),
+      clearedPaths,
+    })
 
-    for (const [key, draft] of Object.entries(drafts)) {
-      const parts = splitDraftKey(key)
-
-      if (
-        !parts ||
-        parts.directory !== scope.directory ||
-        serverOfSessionKey(parts.sessionKey) !== scope.server
-      ) {
-        continue
-      }
-
-      const path = decodeFileTab(parts.tabId)
-      if (path === undefined) continue
-
-      touched.add(path)
-
-      const stored = draftToStored(draft, cursors.get(key))
-      if (stored === undefined) continue
-
-      const updated = editedAt.get(key) ?? stored.updated
-      const current = latest.get(path)
-
-      if (current !== undefined && updated < current.updated) continue
-
-      // The same path can have a copy in two sessions. The copy whose text changed last is the one storage keeps.
-      latest.set(path, { updated, stored: stored.updated === updated ? stored : { ...stored, updated } })
-    }
-
-    const prefix = `${scopeKey(scope.server, scope.directory)}\n`
-
-    // A path whose draft was cleared before its debounce still needs its stored entry removed.
-    for (const key of clearedPaths.keys()) {
-      if (key.startsWith(prefix)) touched.add(key.slice(prefix.length))
-    }
-
-    for (const path of touched) {
-      const cleared = clearedPaths.get(pathKey(scope.server, scope.directory, path)) ?? 0
-      const stored = resolveStoredDraft(files[path], latest.get(path), cleared)
-
-      // A save, reload, or discard in one session also clears an untouched copy that another session still shows.
-      if (stored !== undefined) files[path] = stored
-      else delete files[path]
-    }
-
-    const pruned = pruneStoredDrafts(files)
-
-    if (Object.keys(pruned).length < Object.keys(files).length && !storageLimitWarned) {
+    if (plan.droppedPaths.length > 0 && !storageLimitWarned) {
       storageLimitWarned = true
       ctx.toast.show({ title: ctx.t("editor.storageLimit") })
     }
 
-    const next: Drafts = { version: 1, files: pruned }
-    const serialized = JSON.stringify(next)
+    const next: Drafts = { version: 1, files: plan.files }
+    const writer = { ready: scope.store.ready(), disposed, store: scope.store, last: scope.last, next }
+    const result = writeScopeDrafts(writer)
 
-    if (writeStoredDrafts(scope, next, serialized) === "failed") warnStorage()
+    scope.last = writer.last
+
+    if (result === "failed") warnStorage()
   }
 
   const schedulePersist = (key: string, delay = PERSIST_DEBOUNCE) => {
@@ -307,38 +258,33 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   }
 
   const hydrateScope = (scope: PersistScope, sessionKey: string) => {
-    const value = decodeDrafts(scope.store.value)
-    const prefix = `${sessionKey}\n${scope.directory}\n`
-    let added = 0
+    const plan = planScopeHydration({
+      sessionKey,
+      scope,
+      files: decodeDrafts(scope.store.value).files,
+      clearedPaths,
+      runStartedAt,
+      current: (key) => drafts[key],
+    })
 
-    setDrafts(
-      produce((state) => {
-        for (const [path, stored] of Object.entries(value.files)) {
-          const cleared = clearedPaths.get(pathKey(scope.server, scope.directory, path))
+    if (plan.drafts.length > 0) {
+      setDrafts(
+        produce((state) => {
+          for (const { key, draft } of plan.drafts) state[key] = draft
+        }),
+      )
 
-          // A save that finished while storage was loading is newer than the record being hydrated.
-          if (cleared !== undefined && stored.updated <= cleared) continue
+      for (const { key, updated, cursor } of plan.drafts) {
+        editedAt.set(key, updated)
+        if (cursor !== undefined) cursors.set(key, cursor)
+      }
+    }
 
-          const key = `${prefix}${fileTabId(path)}`
-          const next = mergeStoredDraft(state[key], stored)
+    const key = scopeKey(scope.server, scope.directory)
 
-          if (!next) continue
-
-          // A draft stored before this run is what the banner offers to discard; one stored earlier in this run is
-          // already the user's current work, so it must not claim to be "restored".
-          const restored = stored.updated < runStartedAt
-
-          state[key] = restored ? { ...next, restored: true } : next
-          editedAt.set(key, stored.updated)
-          if (stored.cursor !== undefined) cursors.set(key, stored.cursor)
-          if (restored) added += 1
-        }
-      }),
-    )
-
-    if (added > 0 && !restoredScopes.has(scopeKey(scope.server, scope.directory))) {
-      restoredScopes.add(scopeKey(scope.server, scope.directory))
-      setRestoredByScope(scopeKey(scope.server, scope.directory), added)
+    if (plan.restored > 0 && !restoredScopes.has(key)) {
+      restoredScopes.add(key)
+      setRestoredByScope(key, plan.restored)
     }
   }
 
@@ -361,77 +307,20 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   })
 
   const unsavedFor = (session: MountedSession): UnsavedDraft[] => {
-    const rows = new Map<string, UnsavedDraft>()
-    const openSessions = new Set(
-      ctx.sessions
-        .list()
-        .filter(
-          (candidate) =>
-            candidate.server.id === session.server.id &&
-            sessionDirectory(candidate) === session.directory,
-        )
-        .map((candidate) => candidate.key),
-    )
-    const openPaths = new Set(
-      ctx.layout.stored(session).flatMap((id) => {
-        const path = decodeFileTab(id)
-
-        return path === undefined ? [] : [path]
-      }),
-    )
-
-    const known = new Set<string>()
-
-    for (const [key, draft] of Object.entries(drafts)) {
-      const parts = splitDraftKey(key)
-
-      if (
-        !parts ||
-        parts.directory !== session.directory ||
-        serverOfSessionKey(parts.sessionKey) !== session.server.id
-      ) {
-        continue
-      }
-
-      const path = decodeFileTab(parts.tabId)
-
-      if (path === undefined) continue
-
-      // Any in-memory draft, clean or dirty, is newer than what storage still holds for that path.
-      known.add(path)
-
-      if (!isDirtyDraft(draft)) continue
-
-      const updated = draft.updated ?? 0
-      const current = rows.get(path)
-
-      if (current && current.updated > updated) continue
-
-      rows.set(path, {
-        path,
-        updated,
-        size: (draft.text?.length ?? 0) * 2,
-        closed: !openSessions.has(parts.sessionKey),
-      })
-    }
-
     const scope = persistScopes.get(scopeKey(session.server.id, session.directory))
 
-    for (const [path, stored] of Object.entries(decodeDrafts(scope?.store.value).files)) {
-      if (rows.has(path) || known.has(path)) continue
-
-      const cleared = clearedPaths.get(pathKey(session.server.id, session.directory, path))
-      if (cleared !== undefined && stored.updated <= cleared) continue
-
-      rows.set(path, {
-        path,
-        updated: stored.updated,
-        size: stored.text.length * 2,
-        closed: !openPaths.has(path),
-      })
-    }
-
-    return [...rows.values()].sort((a, b) => b.updated - a.updated)
+    return collectUnsaved({
+      session: { key: session.key, server: session.server.id, directory: session.directory },
+      entries: Object.entries(drafts).map(([key, draft]) => ({ key, draft })),
+      stored: decodeDrafts(scope?.store.value).files,
+      sessions: ctx.sessions.list().map((candidate) => ({
+        key: candidate.key,
+        server: candidate.server.id,
+        directory: sessionDirectory(candidate),
+      })),
+      openTabs: ctx.layout.stored(session),
+      clearedPaths,
+    })
   }
 
   /** The drafts this session's workspace keeps in memory, whichever session typed them. */
@@ -621,7 +510,7 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
       key: session.key,
       directory: session.location?.directory,
     }))
-    const entries = Object.entries(drafts).map(([key, draft]) => ({ key, draft }))
+    const entries = untrack(() => Object.entries(drafts).map(([key, draft]) => ({ key, draft })))
     const closed = closedScopeKeys(Object.keys(active), sessions)
 
     removeDrafts(staleDraftKeys(entries, sessions))
@@ -755,16 +644,11 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     </span>
   )
 
-  const isDirty = (session: MountedSession, screen: SessionScreen, tabId: string, path: string) => {
-    const draft = drafts[draftKey(session, tabId)]
-
-    if (draft?.text === undefined) return false
-    if (draft.baseline !== undefined || draft.saved !== undefined) {
-      return draft.text !== (draft.baseline ?? draft.saved)
-    }
-
-    return draft.text !== normalizeNewlines(textOf(screen.file.get(path)?.content) ?? "")
-  }
+  const isDirty = (session: MountedSession, screen: SessionScreen, tabId: string, path: string) =>
+    isDirtyDraft(
+      drafts[draftKey(session, tabId)],
+      normalizeNewlines(textOf(screen.file.get(path)?.content) ?? ""),
+    )
 
   const fileTab = (path: string, screen: SessionScreen, missing: boolean) => {
     const id = fileTabId(path)

@@ -46,9 +46,11 @@ src/
   watches.ts      reference-counted file watches per server/root/path
   search.ts       debounced, abortable file search state machine
   drafts.ts       in-memory draft model, keys, dirty/busy checks, eviction
+  draft-scope.ts  pure workspace plans: flush, hydration, unsaved rows
   persistence.ts  durable draft schema, merge/resolve/prune, storage limits
   tabs.ts         tab ids (`file:<encoded path>` / `launcher`) and tab cache
   split.ts        file-list width clamping and RTL-aware resize math
+  styles.ts       shared toolbar style
   launcher-nav.ts file-picker highlight math
   file.ts         text/path/size/line-ending/indent helpers
 ../opencode-dev   source code

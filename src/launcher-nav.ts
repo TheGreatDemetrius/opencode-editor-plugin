@@ -1,8 +1,3 @@
-/** The highlight a fresh result list starts with: its first entry. */
-export function initialHighlight(results: readonly string[]): string | undefined {
-  return results[0]
-}
-
 /**
  * The highlight after moving `delta` rows from `current`, clamped at both ends.
  *

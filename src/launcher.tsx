@@ -100,10 +100,20 @@ export function Launcher(props: LauncherProps) {
     if (event.key === "Enter") {
       const path = selectedHighlight(state().results, requested())
 
-      if (!path) return
+      if (path) {
+        event.preventDefault()
+        open(path)
 
-      event.preventDefault()
-      open(path)
+        return
+      }
+
+      // Enter before the results arrive opens the first one once that search settles.
+      if (state().pending) {
+        event.preventDefault()
+        void search.choose().then((chosen) => {
+          if (chosen) open(chosen)
+        })
+      }
 
       return
     }

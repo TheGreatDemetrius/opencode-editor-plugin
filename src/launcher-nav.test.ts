@@ -1,17 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { initialHighlight, moveHighlight, selectedHighlight } from "./launcher-nav"
+import { moveHighlight, selectedHighlight } from "./launcher-nav"
 
 const results = ["a.ts", "b.ts", "c.ts"]
-
-describe("initialHighlight", () => {
-  test("highlights the first result", () => {
-    expect(initialHighlight(results)).toBe("a.ts")
-  })
-
-  test("yields nothing for an empty result list", () => {
-    expect(initialHighlight([])).toBeUndefined()
-  })
-})
 
 describe("moveHighlight", () => {
   test("starts at the first result when moving down without a highlight", () => {
