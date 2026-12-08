@@ -1,3 +1,11 @@
+/**
+ * The queue key for one file write. It deliberately leaves the session out: two sessions in the same workspace must
+ * serialize saves of the same file, or both can pass the read-before-write check and the last write wins silently.
+ */
+export function saveQueueKey(server: string, directory: string, root: string, path: string) {
+  return `${server}\n${directory}\n${root}\n${path}`
+}
+
 /** Runs async work in order for each key, concurrently across different keys. */
 export type SaveQueue = {
   run(key: string, task: () => Promise<void>): Promise<void>

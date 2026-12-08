@@ -40,6 +40,8 @@ export interface Draft {
   stale?: boolean
   /** Set when a save finished while the screen moved, so the next mount should force a read. */
   refreshPending?: boolean
+  /** The draft came back from storage after a restart; the first edit in this run clears it. */
+  restored?: boolean
 }
 
 export function draftKey(session: MountedSession, tabId: string) {
@@ -113,6 +115,22 @@ export interface DraftEntry {
   key: string
   draft: Draft
   protected?: boolean
+}
+
+export interface DiscardOptions {
+  /** Keep only drafts that came back from storage after a restart, matching the restore banner's "Discard all". */
+  restoredOnly?: boolean
+}
+
+/**
+ * Keys a discard may remove. A save or reload in flight owns its draft until it finishes, and "Discard all" in the
+ * restore banner covers only the restored drafts, not ones typed in this run.
+ */
+export function discardableDraftKeys(entries: readonly DraftEntry[], options: DiscardOptions = {}) {
+  return entries
+    .filter(({ draft }) => !isBusyDraft(draft))
+    .filter(({ draft }) => !options.restoredOnly || draft.restored === true)
+    .map((entry) => entry.key)
 }
 
 export interface DraftEvictionPlan {

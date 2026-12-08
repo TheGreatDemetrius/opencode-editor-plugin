@@ -261,6 +261,16 @@ export async function saveFile(ctx: SaveContext): Promise<void> {
         lineEnding,
         error: undefined,
       })
+    } else if (current?.text === undefined) {
+      // The user reverted to the clean state while the write ran. The disk now holds `text`, so drop the draft entirely
+      // instead of leaving a baseline with no text, which would show a phantom conflict on the next edit.
+      ctx.update({
+        text: undefined,
+        baseline: undefined,
+        saved: undefined,
+        lineEnding,
+        error: undefined,
+      })
     } else {
       // The user typed while the write was running: keep the newer draft.
       ctx.update({

@@ -3,6 +3,7 @@ import type { MountedSession } from "@opencode/plugin/gui"
 import {
   activeKey,
   closedScopeKeys,
+  discardableDraftKeys,
   draftKey,
   draftSize,
   isBusyDraft,
@@ -125,6 +126,40 @@ describe("isBusyDraft", () => {
     expect(isBusyDraft(undefined)).toBe(false)
     expect(isBusyDraft({})).toBe(false)
     expect(isBusyDraft({ text: "mine", baseline: "old" })).toBe(false)
+  })
+})
+
+describe("discardableDraftKeys", () => {
+  test("keeps every idle draft by default", () => {
+    expect(
+      discardableDraftKeys([
+        { key: "dirty", draft: { text: "mine", baseline: "old" } },
+        { key: "restored", draft: { text: "mine", restored: true } },
+        { key: "clean", draft: {} },
+      ]),
+    ).toEqual(["dirty", "restored", "clean"])
+  })
+
+  test("never removes a draft with a save or reload in flight", () => {
+    expect(
+      discardableDraftKeys([
+        { key: "saving", draft: { text: "mine", saving: true } },
+        { key: "reloading", draft: { reloading: true } },
+        { key: "idle", draft: { text: "mine" } },
+      ]),
+    ).toEqual(["idle"])
+  })
+
+  test("restoredOnly keeps the drafts that came back from storage", () => {
+    expect(
+      discardableDraftKeys(
+        [
+          { key: "restored", draft: { text: "mine", restored: true } },
+          { key: "typed", draft: { text: "mine" } },
+        ],
+        { restoredOnly: true },
+      ),
+    ).toEqual(["restored"])
   })
 })
 

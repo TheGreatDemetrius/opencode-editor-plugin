@@ -172,6 +172,34 @@ export function pruneStoredDrafts(
 }
 
 /**
+ * What a flush needs from a persisted scope. `last` is the JSON the plugin last handed to the store; the store itself
+ * owns the actual write.
+ */
+export interface DraftWriter {
+  last?: string
+  store: { set: (value: Drafts) => void }
+}
+
+export type DraftWriteResult = "unchanged" | "written" | "failed"
+
+/**
+ * Writes one scope's drafts. `last` advances only after the store accepted the value, so a write that throws is retried
+ * on the next flush instead of being skipped as "already written".
+ */
+export function writeStoredDrafts(writer: DraftWriter, next: Drafts, serialized: string): DraftWriteResult {
+  if (serialized === writer.last) return "unchanged"
+
+  try {
+    writer.store.set(next)
+    writer.last = serialized
+    return "written"
+  } catch {
+    writer.last = undefined
+    return "failed"
+  }
+}
+
+/**
  * Reads a stored value defensively: an older or unknown version, or a value that no longer decodes, reads as empty
  * instead of failing the editor. A future version can migrate here when the schema changes.
  */

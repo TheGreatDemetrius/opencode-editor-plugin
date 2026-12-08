@@ -17,7 +17,9 @@ import type { definition } from "./definition"
 import {
   activeKey,
   closedScopeKeys,
+  discardableDraftKeys,
   draftKey,
+  isBusyDraft,
   isDirtyDraft,
   planDraftEviction,
   splitDraftKey,
@@ -36,12 +38,13 @@ import {
   mergeStoredDraft,
   pruneStoredDrafts,
   resolveStoredDraft,
+  writeStoredDrafts,
   type Drafts,
   type StoredCursor,
   type StoredDraft,
   type UnsavedDraft,
 } from "./persistence"
-import { createSaveQueue } from "./save-queue"
+import { createSaveQueue, saveQueueKey } from "./save-queue"
 import { createTabCache, decodeFileTab, fileTabId, LAUNCHER } from "./tabs"
 import { createWatchRegistry, watchKey } from "./watches"
 
@@ -97,6 +100,8 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   let storageWarned = false
   let storageLimitWarned = false
   let disposed = false
+  /** Drafts stored before this run are the ones the restore banner may offer to discard. */
+  const runStartedAt = Date.now()
 
   const warnStorage = () => {
     if (storageWarned) return
@@ -136,10 +141,12 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
   const update = (key: string, patch: Partial<Draft>) => {
     const now = Date.now()
+    // The first edit in this run makes the draft the user's own, so the restore banner no longer covers it.
+    const next = "text" in patch ? { ...patch, restored: false } : patch
 
     setDrafts(
       produce((state) => {
-        state[key] = { ...state[key], ...patch, updated: now }
+        state[key] = { ...state[key], ...next, updated: now }
       }),
     )
 
@@ -280,14 +287,7 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     const next: Drafts = { version: 1, files: pruned }
     const serialized = JSON.stringify(next)
 
-    if (serialized === scope.last) return
-
-    try {
-      scope.last = serialized
-      scope.store.set(next)
-    } catch {
-      warnStorage()
-    }
+    if (writeStoredDrafts(scope, next, serialized) === "failed") warnStorage()
   }
 
   const schedulePersist = (key: string, delay = PERSIST_DEBOUNCE) => {
@@ -324,10 +324,14 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
           if (!next) continue
 
-          state[key] = next
+          // A draft stored before this run is what the banner offers to discard; one stored earlier in this run is
+          // already the user's current work, so it must not claim to be "restored".
+          const restored = stored.updated < runStartedAt
+
+          state[key] = restored ? { ...next, restored: true } : next
           editedAt.set(key, stored.updated)
           if (stored.cursor !== undefined) cursors.set(key, stored.cursor)
-          added += 1
+          if (restored) added += 1
         }
       }),
     )
@@ -430,19 +434,66 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     return [...rows.values()].sort((a, b) => b.updated - a.updated)
   }
 
-  const discardPath = (session: MountedSession, path: string) => {
-    removeDrafts(
-      Object.keys(drafts).filter((key) => {
-        const parts = splitDraftKey(key)
+  /** The drafts this session's workspace keeps in memory, whichever session typed them. */
+  const workspaceEntries = (session: MountedSession) =>
+    Object.entries(drafts).flatMap(([key, draft]) => {
+      const parts = splitDraftKey(key)
 
-        return (
-          parts !== undefined &&
-          parts.directory === session.directory &&
-          serverOfSessionKey(parts.sessionKey) === session.server.id &&
-          decodeFileTab(parts.tabId) === path
-        )
-      }),
-    )
+      if (
+        !parts ||
+        parts.directory !== session.directory ||
+        serverOfSessionKey(parts.sessionKey) !== session.server.id
+      ) {
+        return []
+      }
+
+      return [{ key, draft }]
+    })
+
+  /** Every path the workspace still has a draft for, including one whose save is in flight. */
+  const workspacePaths = (session: MountedSession) => {
+    const paths = new Set<string>()
+
+    for (const [key] of Object.entries(drafts)) {
+      const parts = splitDraftKey(key)
+
+      if (
+        !parts ||
+        parts.directory !== session.directory ||
+        serverOfSessionKey(parts.sessionKey) !== session.server.id
+      ) {
+        continue
+      }
+
+      const path = decodeFileTab(parts.tabId)
+
+      if (path !== undefined) paths.add(path)
+    }
+
+    return paths
+  }
+
+  const discardPath = (session: MountedSession, path: string) => {
+    const entries = workspaceEntries(session).filter(({ key }) => {
+      const parts = splitDraftKey(key)
+
+      return parts !== undefined && decodeFileTab(parts.tabId) === path
+    })
+    const keys = discardableDraftKeys(entries)
+
+    if (keys.length === 0) {
+      if (entries.some(({ draft }) => isBusyDraft(draft))) {
+        ctx.toast.show({ title: ctx.t("editor.discardBusy") })
+        return
+      }
+
+      // No in-memory copy (a stored draft from a closed session): fall through to delete the stored record.
+    }
+
+    removeDrafts(keys)
+
+    // A busy copy of the same path keeps its own stored record; only delete it when nothing is left to restore.
+    if (workspacePaths(session).has(path)) return
 
     const scope = scopeForSession(session)
 
@@ -456,29 +507,94 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   }
 
   const discardAll = (session: MountedSession) => {
-    removeDrafts(
-      Object.keys(drafts).filter((key) => {
-        const parts = splitDraftKey(key)
+    const entries = workspaceEntries(session)
+    const keys = discardableDraftKeys(entries, { restoredOnly: true })
+    const scopeKeyForSession = scopeKey(session.server.id, session.directory)
 
-        return (
-          parts !== undefined &&
-          parts.directory === session.directory &&
-          serverOfSessionKey(parts.sessionKey) === session.server.id
-        )
-      }),
-    )
+    if (keys.length === 0) {
+      if (entries.some(({ draft }) => draft.restored === true && isBusyDraft(draft))) {
+        ctx.toast.show({ title: ctx.t("editor.discardBusy") })
+        return
+      }
 
-    const scope = scopeForSession(session)
-    const key = scopeKey(session.server.id, session.directory)
-
-    if (scope) {
-      scope.store.set(EMPTY_DRAFTS)
-      scope.last = JSON.stringify(EMPTY_DRAFTS)
+      // Nothing restored is left in memory; clear a banner that a later edit made stale.
+      setRestoredByScope(scopeKeyForSession, 0)
+      restoredScopes.add(scopeKeyForSession)
+      return
     }
 
-    // The workspace was just emptied, so a later hydrate in this run must not bring the banner back.
-    restoredScopes.add(key)
-    setRestoredByScope(key, 0)
+    const removedPaths = new Set<string>()
+
+    for (const key of keys) {
+      const parts = splitDraftKey(key)
+      const path = parts === undefined ? undefined : decodeFileTab(parts.tabId)
+
+      if (path !== undefined) removedPaths.add(path)
+    }
+
+    removeDrafts(keys)
+
+    const scope = scopeForSession(session)
+    const remaining = workspacePaths(session)
+    const deletePaths = [...removedPaths].filter((path) => !remaining.has(path))
+
+    if (scope && deletePaths.length > 0) {
+      // `update` waits for storage to load, so a discard before the store is ready does not replace other drafts.
+      scope.store.update((stored) => {
+        for (const path of deletePaths) delete stored.files[path]
+      })
+      scope.last = undefined
+    }
+
+    // Hide the banner when no idle restored drafts remain; a busy one is still listed in the launcher.
+    const left = workspaceEntries(session).filter(
+      ({ draft }) => draft.restored === true && !isBusyDraft(draft),
+    ).length
+
+    setRestoredByScope(scopeKeyForSession, left)
+    if (left === 0) restoredScopes.add(scopeKeyForSession)
+  }
+
+  const confirmDiscardPath = async (session: MountedSession, path: string) => {
+    const entries = workspaceEntries(session).filter(({ key }) => {
+      const parts = splitDraftKey(key)
+
+      return parts !== undefined && decodeFileTab(parts.tabId) === path
+    })
+
+    // Only skip the dialog when the path exists but every copy has a save or reload in flight.
+    if (entries.length > 0 && discardableDraftKeys(entries).length === 0) {
+      discardPath(session, path)
+      return
+    }
+
+    const confirmed = await ctx.dialogs.confirm({
+      title: ctx.t("editor.discardDraft.title"),
+      description: ctx.t("editor.discardDraft.description"),
+      confirm: ctx.t("editor.discardDraft.confirm"),
+      danger: true,
+    })
+
+    if (confirmed) discardPath(session, path)
+  }
+
+  const confirmDiscardAll = async (session: MountedSession) => {
+    const restored = workspaceEntries(session).filter(({ draft }) => draft.restored === true)
+
+    // Nothing idle to discard, or every restored draft is busy: let `discardAll` clear a stale banner or warn.
+    if (discardableDraftKeys(restored).length === 0) {
+      discardAll(session)
+      return
+    }
+
+    const confirmed = await ctx.dialogs.confirm({
+      title: ctx.t("editor.discardAll.title"),
+      description: ctx.t("editor.discardAll.description"),
+      confirm: ctx.t("editor.discardAll.confirm"),
+      danger: true,
+    })
+
+    if (confirmed) discardAll(session)
   }
 
   const warnOtherSession = (session: MountedSession, path: string) => {
@@ -548,7 +664,7 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
   const save = (session: MountedSession, screen: SessionScreen, tabId: string, path: string) => {
     const root = screen.file.root
-    const queueKey = `${session.key}\n${session.directory}\n${root}\n${path}`
+    const queueKey = saveQueueKey(session.server.id, session.directory, root, path)
 
     return saveQueue.run(queueKey, () =>
       saveFile({
@@ -761,14 +877,18 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
         cursor={(key) => cursors.get(key)}
         setCursor={setCursor}
         unsaved={() => unsavedFor(props.session)}
-        discard={(path) => discardPath(props.session, path)}
+        discard={(path) => void confirmDiscardPath(props.session, path)}
         restored={() =>
           restoredByScope[scopeKey(props.session.server.id, props.session.directory)] ?? 0
         }
-        onDiscardAll={() => discardAll(props.session)}
-        onDismissRestored={() =>
-          setRestoredByScope(scopeKey(props.session.server.id, props.session.directory), 0)
-        }
+        onDiscardAll={() => void confirmDiscardAll(props.session)}
+        onDismissRestored={() => {
+          const key = scopeKey(props.session.server.id, props.session.directory)
+
+          setRestoredByScope(key, 0)
+          // A later hydrate in this run must not bring a dismissed banner back.
+          restoredScopes.add(key)
+        }}
       />
     ),
     focus(input) {

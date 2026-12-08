@@ -8,7 +8,7 @@ Edit workspace files in an editable tab in OpenCode Desktop. A third-party GUI p
 - **Edit file** (`Mod+Alt+E`) and a session panel menu item.
 - Debounced workspace file search.
 - A monospace editor with save, reload, unsaved indicators, and best-effort conflict detection.
-- Dirty drafts survive an app restart; the launcher lists them and can discard them.
+- Dirty drafts survive an app restart; the launcher lists them and can discard them after confirming.
 - Workspace-relative writes, binary-file handling, and a guard for very large files.
 - A search-and-edit flow on narrow windows that shares drafts with the wide layout.
 
@@ -78,10 +78,11 @@ resize it.
 - **Drafts** live in memory for tab switches and in plugin storage for restarts. Memory keeps up to 20 drafts or ~10 MB,
   oldest clean first; storage keeps up to 20 dirty drafts or ~2 MB per workspace. Dirty and in-flight drafts are kept; a
   one-time warning appears when memory cannot make room. A save or reload deletes the stored copy, and **Discard all**
-  clears the workspace's stored drafts. If storage fails, the editor keeps working in memory and shows one warning.
+  in the restore banner removes the restored drafts after confirming; drafts typed in this run and drafts with a save
+  in flight are kept. If storage fails, the editor keeps working in memory and shows one warning.
 - **Watches** run only while an editor view for the file is mounted, and are reference-counted per workspace and path.
 - **Saves** use the session server's `experimental.file.write` (`POST /api/experimental/fs/write`), are serialized per
-  session and path, and stay inside the workspace of the tab that started them.
+  server, workspace, root, and path, and stay inside the workspace of the tab that started them.
 - **Conflicts** are detected by reading the file again before writing. This is best-effort, not atomic: the endpoint has
   no etag/precondition, so a write landing between the final read and the save is missed.
 - **Paths** are workspace-relative; `..`, absolute, and `file://` paths outside the workspace are rejected. Symlinks

@@ -125,7 +125,9 @@ export function Editor(props: EditorProps) {
   const input = (value: string) => {
     const current = draft()
     const base = current?.baseline ?? current?.saved ?? disk()
-    const clean = value === base
+    // While a save or reload runs, the baseline is about to change. Keep an edit that lands back on the old baseline as
+    // text so the user's undo survives; the operation turns it into a draft against the written text when it finishes.
+    const clean = value === base && !current?.saving && !current?.reloading
     const lineEnding = current?.lineEnding ?? detectLineEnding(textOf(state()?.content) ?? "")
 
     props.update(key(), {

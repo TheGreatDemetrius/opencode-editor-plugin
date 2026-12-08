@@ -568,6 +568,43 @@ describe("saveFile", () => {
     expect(h.state.draft?.saving).toBe(false)
   })
 
+  test("keeps the user's undo when the draft returns to its baseline during the write", async () => {
+    const h = harness({
+      draft: { text: "mine", baseline: "old" },
+      file: text("old"),
+      onWrite: (_text, state) => {
+        // `editor.tsx` keeps the text while saving, so undoing to the old baseline is still a draft.
+        state.draft = { ...state.draft, text: "old", baseline: "old", saved: undefined }
+      },
+    })
+
+    await saveFile(h.target)
+
+    expect(h.writes).toEqual(["mine"])
+    expect(h.state.draft?.text).toBe("old")
+    expect(h.state.draft?.baseline).toBe("mine")
+    expect(h.state.draft?.saved).toBeUndefined()
+    expect(h.state.draft?.saving).toBe(false)
+  })
+
+  test("drops a baseline left without text when the draft was cleared during the write", async () => {
+    const h = harness({
+      draft: { text: "mine", baseline: "old" },
+      file: text("old"),
+      onWrite: (_text, state) => {
+        state.draft = { ...state.draft, text: undefined, baseline: undefined, saved: undefined }
+      },
+    })
+
+    await saveFile(h.target)
+
+    expect(h.writes).toEqual(["mine"])
+    expect(h.state.draft?.text).toBeUndefined()
+    expect(h.state.draft?.baseline).toBeUndefined()
+    expect(h.state.draft?.saved).toBeUndefined()
+    expect(h.state.draft?.saving).toBe(false)
+  })
+
   test("detects the disk line ending when the draft has none", async () => {
     const h = harness({
       draft: { text: "mine\nsecond", baseline: "old\n" },

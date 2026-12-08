@@ -13,7 +13,9 @@ import {
   resolveStoredDraft,
   storedDraftSize,
   storedLineEnding,
+  writeStoredDrafts,
   type Drafts,
+  type DraftWriter,
   type StoredDraft,
 } from "./persistence"
 
@@ -54,6 +56,56 @@ describe("draft schema", () => {
     const value = { version: 1 as const, files: {} }
 
     expect(decodeDrafts(value)).toEqual(value)
+  })
+})
+
+describe("writeStoredDrafts", () => {
+  test("writes a changed value and records the serialized form", () => {
+    const calls: Drafts[] = []
+    const writer: DraftWriter = {
+      store: {
+        set: (value) => {
+          calls.push(value)
+        },
+      },
+    }
+    const next: Drafts = { version: 1, files: {} }
+    const serialized = JSON.stringify(next)
+
+    expect(writeStoredDrafts(writer, next, serialized)).toBe("written")
+    expect(calls).toEqual([next])
+    expect(writer.last).toBe(serialized)
+  })
+
+  test("skips a value that is already written", () => {
+    const calls: Drafts[] = []
+    const serialized = JSON.stringify(EMPTY_DRAFTS)
+    const writer: DraftWriter = {
+      last: serialized,
+      store: {
+        set: (value) => {
+          calls.push(value)
+        },
+      },
+    }
+
+    expect(writeStoredDrafts(writer, EMPTY_DRAFTS, serialized)).toBe("unchanged")
+    expect(calls).toEqual([])
+  })
+
+  test("clears last when the store throws, so the next flush retries", () => {
+    const writer: DraftWriter = {
+      last: "old",
+      store: {
+        set: () => {
+          throw new Error("storage full")
+        },
+      },
+    }
+    const next: Drafts = { version: 1, files: {} }
+
+    expect(writeStoredDrafts(writer, next, "next")).toBe("failed")
+    expect(writer.last).toBeUndefined()
   })
 })
 
