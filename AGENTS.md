@@ -5,7 +5,7 @@ architecture, commands, or invariants change.
 
 ## What this project is
 
-A third-party GUI plugin for **OpenCode Desktop**, built on the experimental `@opencode/plugin/gui` API (2.4.x). It
+A third-party GUI plugin for **OpenCode Desktop**, built on the experimental `@opencode/plugin/gui` API (2.5.x). It
 adds editable file tabs and a file picker to a session's side panel: search workspace files, edit them in a plain
 textarea, save/reload, and keep unsaved drafts across tab switches and app restarts.
 

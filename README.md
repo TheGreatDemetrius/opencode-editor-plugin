@@ -92,4 +92,4 @@ resize it.
 - **Line endings** (LF, CRLF, bare CR) are preserved; mixed files use the dominant style. A leading BOM is dropped on
   save, and non-UTF-8 bytes are not guaranteed to round-trip.
 - **Limitations**: plain textarea (no syntax highlighting, LSP, or multi-cursor), no three-way merge, and no
-  cancellable dirty-close prompt. The experimental write endpoint bypasses agent permissions. Requires a 2.4.x server.
+  cancellable dirty-close prompt. The experimental write endpoint bypasses agent permissions. Requires a 2.5.x server.
