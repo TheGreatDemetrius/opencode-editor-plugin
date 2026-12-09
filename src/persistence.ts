@@ -225,16 +225,32 @@ export function writeStoredDrafts(writer: DraftWriter, next: Drafts, serialized:
   }
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
 /**
- * Reads a stored value defensively: an older or unknown version, or a value that no longer decodes, reads as empty
- * instead of failing the editor. A future version can migrate here when the schema changes.
+ * Whether the store's value is one this build understands. An unknown version must not be written over: a downgrade
+ * would otherwise replace a newer schema with this build's records and lose every draft it cannot read.
+ */
+export function isKnownDrafts(value: unknown) {
+  if (value === undefined || value === null) return true
+
+  return isRecord(value) && value.version === 1
+}
+
+/**
+ * Reads a stored value defensively: an unknown version reads as empty, and a bad entry is dropped on its own instead
+ * of taking the whole record with it. A future version can migrate here when the schema changes.
  */
 export function decodeDrafts(value: unknown): Drafts {
   if (value === undefined || value === null) return EMPTY_DRAFTS
+  if (!isRecord(value) || value.version !== 1 || !isRecord(value.files)) return EMPTY_DRAFTS
 
-  try {
-    return Schema.is(DraftsSchema)(value) ? (value as Drafts) : EMPTY_DRAFTS
-  } catch {
-    return EMPTY_DRAFTS
+  const kept: Array<[string, StoredDraft]> = []
+
+  for (const [path, entry] of Object.entries(value.files)) {
+    if (Schema.is(StoredDraft)(entry)) kept.push([path, entry])
   }
+
+  return { version: 1, files: Object.fromEntries(kept) }
 }

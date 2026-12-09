@@ -59,7 +59,9 @@ export interface ScopeFlushPlan {
 
 /** Chooses what one workspace keeps in storage, including drafts from sessions that closed in this run. */
 export function planScopeFlush(input: ScopeFlushInput): ScopeFlushPlan {
-  const files: Record<string, StoredDraft> = { ...input.stored }
+  // A null prototype keeps root-level files named like an `Object.prototype` member (`toString`, `__proto__`) from
+  // resolving to the inherited function on a lookup, or hitting the `__proto__` setter on a write.
+  const files: Record<string, StoredDraft> = Object.assign(Object.create(null), input.stored)
   const touched = new Set<string>()
   /** The newest dirty copy per path, timed by when its text last changed. */
   const latest = new Map<string, { updated: number; stored: StoredDraft }>()
@@ -275,11 +277,13 @@ export function collectUnsaved(input: CollectUnsavedInput): UnsavedDraft[] {
   return [...rows.values()].sort((a, b) => b.updated - a.updated)
 }
 
-export type ScopeWriteResult = "deferred" | DraftWriteResult
+export type ScopeWriteResult = "deferred" | "foreign" | DraftWriteResult
 
 export interface ScopeWriteInput {
   /** False while the host is still loading the store; the flush retries later. */
   ready: boolean
+  /** False when storage holds a version this build does not understand; writing would destroy it. */
+  known: boolean
   /** The flush owner's teardown flag. A ready store still writes during teardown; only retries are suppressed. */
   disposed: boolean
   store: { set: (value: Drafts) => void }
@@ -291,9 +295,11 @@ export interface ScopeWriteInput {
 /**
  * Writes one workspace's drafts, or defers while the host is still loading them. `last` advances only after the store
  * accepted the value, so a write that throws is retried on the next flush instead of being skipped as "already written".
+ * A store from an unknown version is left untouched so a downgrade does not overwrite newer drafts.
  */
 export function writeScopeDrafts(input: ScopeWriteInput): ScopeWriteResult {
   if (!input.ready) return "deferred"
+  if (!input.known) return "foreign"
 
   return writeStoredDrafts(input, input.next, JSON.stringify(input.next))
 }

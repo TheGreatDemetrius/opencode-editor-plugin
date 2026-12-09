@@ -63,5 +63,6 @@ export default {
   "editor.restored.dismiss": "Dismiss",
   "editor.storageFailed": "Could not store drafts. Changes are kept for this run only.",
   "editor.storageLimit": "Some drafts are too large or too many to keep across restarts. They stay available for this run.",
+  "editor.storageNewer": "Drafts were saved by a newer or unknown version of the editor plugin. Changes from this run stay in memory and are not stored.",
   "editor.otherSession": "This file is already being edited in another session.",
 } satisfies Record<string, string>

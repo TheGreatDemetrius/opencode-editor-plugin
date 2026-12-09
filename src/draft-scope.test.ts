@@ -188,6 +188,63 @@ describe("planScopeFlush", () => {
 
     expect(plan.files[path]?.cursor).toEqual({ start: 1, end: 3 })
   })
+
+  test("keeps a draft whose path matches an Object.prototype member", () => {
+    for (const path of ["toString", "valueOf", "constructor", "hasOwnProperty", "__proto__"]) {
+      const plan = planScopeFlush({
+        scope,
+        entries: [entry(keyOf("server\none", path), { text: "mine", baseline: "base", updated: 5 })],
+        stored: {},
+        cursor: () => undefined,
+        editedAt: () => 5,
+        clearedPaths: new Map(),
+      })
+
+      expect(plan.persistedPaths).toEqual([path])
+      expect(Object.hasOwn(plan.files, path)).toBe(true)
+      expect(plan.files[path]).toMatchObject({ text: "mine", updated: 5 })
+    }
+  })
+
+  test("keeps an Object.prototype name's record through the next flush", () => {
+    const path = "__proto__"
+    const key = keyOf("server\none", path)
+    const first = planScopeFlush({
+      scope,
+      entries: [entry(key, { text: "mine", baseline: "base", updated: 5 })],
+      stored: {},
+      cursor: () => undefined,
+      editedAt: () => 5,
+      clearedPaths: new Map(),
+    })
+
+    const second = planScopeFlush({
+      scope,
+      entries: [],
+      stored: first.files,
+      cursor: () => undefined,
+      editedAt: () => undefined,
+      clearedPaths: new Map(),
+    })
+
+    expect(second.persistedPaths).toEqual([path])
+    expect(Object.hasOwn(second.files, path)).toBe(true)
+  })
+
+  test("drops a clean draft for an Object.prototype name without throwing", () => {
+    const path = "toString"
+    const plan = planScopeFlush({
+      scope,
+      entries: [entry(keyOf("server\none", path), { text: "base", baseline: "base", updated: 5 })],
+      stored: {},
+      cursor: () => undefined,
+      editedAt: () => 5,
+      clearedPaths: new Map(),
+    })
+
+    expect(plan.persistedPaths).toEqual([])
+    expect(plan.droppedPaths).toEqual([])
+  })
 })
 
 describe("writeScopeDrafts", () => {
@@ -195,6 +252,7 @@ describe("writeScopeDrafts", () => {
     const calls: Drafts[] = []
     const input = {
       ready: false,
+      known: true,
       disposed: false,
       store: {
         set: (value: Drafts) => {
@@ -213,6 +271,7 @@ describe("writeScopeDrafts", () => {
     const calls: Drafts[] = []
     const input: ScopeWriteInput = {
       ready: true,
+      known: true,
       disposed: false,
       store: {
         set: (value) => {
@@ -231,6 +290,7 @@ describe("writeScopeDrafts", () => {
   test("clears last when the store throws, so the next flush retries", () => {
     const input: ScopeWriteInput = {
       ready: true,
+      known: true,
       disposed: false,
       store: {
         set: () => {
@@ -243,6 +303,48 @@ describe("writeScopeDrafts", () => {
 
     expect(writeScopeDrafts(input)).toBe("failed")
     expect(input.last).toBeUndefined()
+  })
+
+  test("leaves a store from an unknown version untouched", () => {
+    const calls: Drafts[] = []
+    const input: ScopeWriteInput = {
+      ready: true,
+      known: false,
+      disposed: false,
+      store: {
+        set: (value) => {
+          calls.push(value)
+        },
+      },
+      last: "old",
+      next: { version: 1, files: { "src/a.ts": stored() } },
+    }
+
+    expect(writeScopeDrafts(input)).toBe("foreign")
+    expect(calls).toEqual([])
+    expect(input.last).toBe("old")
+  })
+
+  test("writes again once the store version is understood", () => {
+    const calls: Drafts[] = []
+    const input: ScopeWriteInput = {
+      ready: true,
+      known: false,
+      disposed: false,
+      store: {
+        set: (value) => {
+          calls.push(value)
+        },
+      },
+      next: EMPTY_DRAFTS,
+    }
+
+    expect(writeScopeDrafts(input)).toBe("foreign")
+
+    input.known = true
+
+    expect(writeScopeDrafts(input)).toBe("written")
+    expect(calls).toEqual([EMPTY_DRAFTS])
   })
 })
 

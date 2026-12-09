@@ -43,6 +43,7 @@ import {
   EMPTY_DRAFTS,
   PERSIST_DEBOUNCE,
   decodeDrafts,
+  isKnownDrafts,
   type ClearedPath,
   type Drafts,
   type StoredCursor,
@@ -90,6 +91,7 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   let draftCapWarned = false
   let storageWarned = false
   let storageLimitWarned = false
+  let storageForeignWarned = false
   let disposed = false
   /** Drafts stored before this run are the ones the restore banner may offer to discard. */
   const runStartedAt = Date.now()
@@ -99,6 +101,13 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
     storageWarned = true
     ctx.toast.show({ variant: "error", title: ctx.t("editor.storageFailed") })
+  }
+
+  const warnStorageNewer = () => {
+    if (storageForeignWarned) return
+
+    storageForeignWarned = true
+    ctx.toast.show({ variant: "error", title: ctx.t("editor.storageNewer") })
   }
 
   const removeDrafts = (keys: readonly string[]) => {
@@ -237,7 +246,14 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     }
 
     const next: Drafts = { version: 1, files: plan.files }
-    const writer = { ready: scope.store.ready(), disposed, store: scope.store, last: scope.last, next }
+    const writer = {
+      ready: scope.store.ready(),
+      known: isKnownDrafts(scope.store.value),
+      disposed,
+      store: scope.store,
+      last: scope.last,
+      next,
+    }
     const result = writeScopeDrafts(writer)
 
     scope.last = writer.last
@@ -252,6 +268,7 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     }
 
     if (result === "failed") warnStorage()
+    else if (result === "foreign") warnStorageNewer()
   }
 
   const schedulePersist = (key: string, delay = PERSIST_DEBOUNCE) => {
@@ -401,6 +418,12 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
     if (!scope) return
 
+    // A store from an unknown version keeps its records: the in-memory discard still applies, but nothing is written.
+    if (!isKnownDrafts(scope.store.value)) {
+      warnStorageNewer()
+      return
+    }
+
     // `update` waits for storage to load, so a discard before the store is ready does not replace other drafts.
     scope.store.update((stored) => {
       delete stored.files[path]
@@ -441,11 +464,16 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     const deletePaths = [...removedPaths].filter((path) => !remaining.has(path))
 
     if (scope && deletePaths.length > 0) {
-      // `update` waits for storage to load, so a discard before the store is ready does not replace other drafts.
-      scope.store.update((stored) => {
-        for (const path of deletePaths) delete stored.files[path]
-      })
-      scope.last = undefined
+      // A store from an unknown version keeps its records: the in-memory discard still applies, but nothing is written.
+      if (!isKnownDrafts(scope.store.value)) {
+        warnStorageNewer()
+      } else {
+        // `update` waits for storage to load, so a discard before the store is ready does not replace other drafts.
+        scope.store.update((stored) => {
+          for (const path of deletePaths) delete stored.files[path]
+        })
+        scope.last = undefined
+      }
     }
 
     // Hide the banner when no idle restored drafts remain; a busy one is still listed in the launcher.

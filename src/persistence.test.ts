@@ -8,6 +8,7 @@ import {
   draftFromStored,
   draftToStored,
   isClearedStored,
+  isKnownDrafts,
   lineEndingFromStored,
   mergeStoredDraft,
   pruneStoredDrafts,
@@ -58,6 +59,42 @@ describe("draft schema", () => {
     const value = { version: 1 as const, files: {} }
 
     expect(decodeDrafts(value)).toEqual(value)
+  })
+
+  test("drops only the entry that no longer decodes", () => {
+    const value = {
+      version: 1,
+      files: {
+        "src/ok.ts": { text: "keep", updated: 2 },
+        "src/bad.ts": { text: 4, updated: 2 },
+        "src/also-ok.ts": { text: "keep too", updated: 3 },
+      },
+    }
+
+    expect(decodeDrafts(value)).toEqual({
+      version: 1,
+      files: {
+        "src/ok.ts": { text: "keep", updated: 2 },
+        "src/also-ok.ts": { text: "keep too", updated: 3 },
+      },
+    })
+  })
+
+  test("keeps paths named like an Object.prototype member", () => {
+    const value = JSON.parse(
+      '{"version":1,"files":{"__proto__":{"text":"mine","updated":1},"toString":{"text":"other","updated":2}}}',
+    )
+
+    expect(Object.keys(decodeDrafts(value).files)).toEqual(["__proto__", "toString"])
+  })
+
+  test("recognises the versions this build may write over", () => {
+    expect(isKnownDrafts(undefined)).toBe(true)
+    expect(isKnownDrafts(null)).toBe(true)
+    expect(isKnownDrafts({ version: 1, files: {} })).toBe(true)
+    expect(isKnownDrafts({ version: 2, files: {} })).toBe(false)
+    expect(isKnownDrafts({ files: {} })).toBe(false)
+    expect(isKnownDrafts("not a store")).toBe(false)
   })
 })
 
