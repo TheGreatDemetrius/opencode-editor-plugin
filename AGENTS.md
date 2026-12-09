@@ -49,11 +49,13 @@ src/
   draft-scope.ts  pure workspace plans: flush, hydration, unsaved rows
   persistence.ts  durable draft schema, merge/resolve/prune, storage limits
   tabs.ts         tab ids (`file:<encoded path>` / `launcher`) and tab cache
+  links.ts        which clicked links open in the editor, and as which workspace path
+  textarea.ts     measures where a character sits in the textarea, for jumping to a linked line
   split.ts        file-list width clamping and RTL-aware resize math
   styles.ts       shared toolbar style
   launcher-nav.ts file-picker highlight math
   file.ts         text/path/size/line-ending/indent helpers
-../opencode-dev   source code
+../opencode       host (OpenCode) source code, for checking how the app behaves
 ```
 
 Pure logic lives in the non-UI modules above and is tested directly. UI components receive accessors and callbacks

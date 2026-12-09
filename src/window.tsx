@@ -2,10 +2,12 @@ import { createEffect, onCleanup, Show, untrack } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import {
   Command,
+  LinkHandler,
   MenuItem,
   Panel,
   type ConfirmOptions,
   type IconName,
+  type Link,
   type MountedSession,
   type PanelTab,
   type Persisted,
@@ -35,8 +37,16 @@ import {
   serverOfSessionKey,
   writeScopeDrafts,
 } from "./draft-scope"
-import { fileName, isFileMissing, normalizeNewlines, textOf, workspacePath } from "./file"
+import {
+  fileName,
+  isFileMissing,
+  normalizeNewlines,
+  textOf,
+  workspacePath,
+  type LineSelection,
+} from "./file"
 import { reloadFile, saveFile } from "./operations"
+import { linkExists, linkFile, linkTarget } from "./links"
 import { PanelView } from "./panel-view"
 import {
   DraftsStoreSchema,
@@ -82,6 +92,8 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const [restoredByScope, setRestoredByScope] = createStore<Record<string, number>>({})
   const restoredScopes = new Set<string>()
   const cursors = new Map<string, StoredCursor>()
+  /** Lines a link asked for, until the tab's editor shows them. */
+  const [jumps, setJumps] = createStore<Record<string, LineSelection>>({})
   /** When the text was last edited, so a non-text patch does not make a stale copy look newer. */
   const editedAt = new Map<string, number>()
   /** The text a save, reload, or revert cleared, so only the stored copy it covered is hidden. */
@@ -180,6 +192,16 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const setCursor = (key: string, cursor: StoredCursor | undefined) => {
     if (cursor === undefined) cursors.delete(key)
     else cursors.set(key, cursor)
+  }
+
+  // Replaced rather than merged, so a column from an earlier link does not carry over.
+  const setJump = (key: string, selection: LineSelection | undefined) => {
+    setJumps(
+      produce((state) => {
+        if (selection) state[key] = selection
+        else delete state[key]
+      }),
+    )
   }
 
   const scopeFor = (server: string, directory: string) => {
@@ -796,6 +818,8 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
         hydrate={hydrateSession}
         cursor={(key) => cursors.get(key)}
         setCursor={setCursor}
+        jump={(key) => jumps[key]}
+        clearJump={(key) => setJump(key, undefined)}
         unsaved={() => unsavedFor(props.session)}
         discard={(path) => void confirmDiscardPath(props.session, path)}
         restored={() =>
@@ -831,6 +855,7 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
       }
 
       fileTabs.delete(input.screen, input.tab.id)
+      setJump(key, undefined)
 
       if (draft && !dirty) removeDrafts([key])
 
@@ -862,6 +887,60 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
     return { session, tabId }
   }
+
+  // The screen resolves paths for the routed session only, so a link from any other session is left to the host.
+  const linkContext = (link: Link) => {
+    const session = ctx.sessions.current()
+    const screen = ctx.screen.current()
+
+    if (!session || !screen || (link.session && link.session.key !== session.key)) return undefined
+
+    const target = linkTarget(link, screen.file)
+
+    return target && { session, screen, target }
+  }
+
+  // The latest click wins when an earlier lookup is still running.
+  let linkClicks = 0
+
+  const openLink = async (link: Link) => {
+    const found = linkContext(link)
+
+    if (!found) return
+
+    const { session, screen, target } = found
+    const click = ++linkClicks
+    const path = await linkFile(screen.file, target)
+
+    // The user moved on while the file was looked up.
+    if (click !== linkClicks || ctx.screen.current() !== screen || ctx.sessions.current()?.key !== session.key) return
+
+    if (path === undefined) {
+      // An `origin` keeps this handler from matching again, so the host shows its picker or "not found" message.
+      ctx.links.open({ ...link, origin: ctx.id })
+      return
+    }
+
+    // Before the tab opens, so an editor that mounts for it already sees the lines.
+    setJump(draftKey(session, fileTabId(path)), target.selection)
+    openFile(session, screen, path)
+
+    // The click may come while the side region is closed.
+    if (!ctx.layout.narrow() && !ctx.layout.side.opened(session)) ctx.layout.side.toggle(session)
+  }
+
+  ctx.add(LinkHandler, {
+    // Above the host file view's default of 0, so a workspace file opens for editing instead.
+    priority: 1,
+    match: (link) => linkContext(link) !== undefined,
+    // Without this, file names in messages would not be styled as links while this handler wins the match.
+    exists: async (link) => {
+      const found = linkContext(link)
+
+      return found ? linkExists(found.screen.file, found.target) : false
+    },
+    open: (link) => void openLink(link),
+  })
 
   ctx.add(Command, (): Command => ({
     id: "open",

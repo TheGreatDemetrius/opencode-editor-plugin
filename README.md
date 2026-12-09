@@ -6,6 +6,7 @@ Edit workspace files in an editable tab in OpenCode Desktop. A third-party GUI p
 `@opencode/plugin/gui` API.
 
 - **Edit file** (`Mod+Alt+E`) and a session panel menu item.
+- Workspace file links in the chat open in the editor.
 - Interface copy follows the app language: English and Russian catalogs.
 - Debounced workspace file search.
 - A soft-wrapped monospace editor with save, reload, unsaved indicators, and best-effort conflict detection.
@@ -59,7 +60,13 @@ The list stays beside the editor while you switch files. The sidebar button show
 resize it, or double-click it for the default width. On a narrow window the panel keeps the search-and-edit flow.
 
 The **Edit file** tab is a transient launcher: the next file replaces it, and closing the last file tab closes the
-panel. A preview tab is italic until the first edit keeps it; a missing file is struck through. Long lines soft-wrap to
+panel. Clicking a workspace file path in a message opens it in the editor instead of the built-in file view. A bare name such
+as `window.tsx` opens the one file that ends with it; several matches show the app's own picker. Line numbers such as
+`file.ts:42`, `file.ts:12-20`, or `file.ts#L10` select those lines and scroll to them. Links outside the workspace, to HTML, and to
+images, PDFs, archives, and other binary formats keep their usual viewer, as do files picked outside messages (command
+palette, terminal).
+
+A preview tab is italic until the first edit keeps it; a missing file is struck through. Long lines soft-wrap to
 the panel width instead of scrolling sideways. `Tab` inserts the detected indent, and `Escape` leaves the editor.
 
 ## ⌨️ Keys
