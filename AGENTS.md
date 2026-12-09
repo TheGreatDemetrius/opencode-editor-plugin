@@ -79,14 +79,17 @@ be imported by `bun test` without a browser or plugin host.
 - **Saves are serialized per server, workspace, root, and path** by `createSaveQueue` and `saveQueueKey`; the session
   is deliberately left out so two sessions in one workspace cannot race the read-before-write check. Different files
   save concurrently. Do not bypass the queue for writes.
+- **Clears are text-scoped.** `clearedPaths` stores the text a save, reload, or return to the clean state cleared, and
+  `isClearedStored` hides a stored copy only when its text matches and it is no newer than the clear. A save or reload
+  must not delete a different draft another session has for the same path.
 - **Watches are reference-counted** per server/root/path (`createWatchRegistry`). Sync on first retain, unwatch when the
   last view releases. A tab can close without mounting, so closing must call `releaseOwner`.
 - **Limits are deliberate:** in memory 20 drafts / ~10 MB (clean first, never dirty or in-flight); in storage
   20 drafts / ~2 MB per workspace, written after a 700 ms debounce. A draft that exceeds the size cap on its own is
   dropped before older ones are pruned, so one huge draft cannot evict the rest. Saved/reloaded/discarded drafts clear
-  their stored copy. Only one warning per failure/limit is shown. **Discard all** in the restore banner removes only
-  drafts hydrated from an earlier run (`Draft.restored`) and never one with a save or reload in flight; per-draft discard
-  confirms first.
+  the stored copy they covered. Only one warning per failure/limit is shown. **Discard all** in the restore banner
+  removes only drafts hydrated from an earlier run (`Draft.restored`) and never one with a save or reload in flight;
+  per-draft discard confirms first.
 - **All copy goes through i18n.** Add strings to `src/i18n/en.ts`, translate them in `src/i18n/ru.ts`, and read them
   with `ctx.t("…")`; the type check requires every English key to have a Russian one. Update the README when
   user-visible behavior changes.

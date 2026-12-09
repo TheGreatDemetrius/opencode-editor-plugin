@@ -11,7 +11,13 @@ import {
   writeScopeDrafts,
   type ScopeWriteInput,
 } from "./draft-scope"
-import { EMPTY_DRAFTS, PERSIST_SIZE_LIMIT, type Drafts, type StoredDraft } from "./persistence"
+import {
+  EMPTY_DRAFTS,
+  PERSIST_SIZE_LIMIT,
+  type ClearedPath,
+  type Drafts,
+  type StoredDraft,
+} from "./persistence"
 import { fileTabId } from "./tabs"
 
 const scope = { server: "server", directory: "/work" }
@@ -27,6 +33,8 @@ const stored = (patch: Partial<StoredDraft> = {}): StoredDraft => ({
   updated: 2,
   ...patch,
 })
+
+const cleared = (at: number, text = "mine"): ClearedPath => ({ at, text })
 
 describe("workspace keys", () => {
   test("compose the scope and path keys", () => {
@@ -62,7 +70,7 @@ describe("planScopeFlush", () => {
     expect(plan.persistedPaths).toEqual([path])
   })
 
-  test("a save in one session clears another session's untouched copy", () => {
+  test("a save clears another session's copy of the same text", () => {
     const path = "src/a.ts"
     const other = keyOf("server\nother", path)
 
@@ -72,11 +80,44 @@ describe("planScopeFlush", () => {
       stored: { [path]: stored({ text: "untouched", updated: 200 }) },
       cursor: () => undefined,
       editedAt: () => 200,
-      clearedPaths: new Map([[pathKey(scope.server, scope.directory, path), 300]]),
+      clearedPaths: new Map([[pathKey(scope.server, scope.directory, path), cleared(300, "untouched")]]),
     })
 
     expect(plan.files).toEqual({})
     expect(plan.persistedPaths).toEqual([])
+  })
+
+  test("a save keeps another session's different draft", () => {
+    const path = "src/a.ts"
+    const other = keyOf("server\nother", path)
+
+    const plan = planScopeFlush({
+      scope,
+      entries: [entry(other, { text: "untouched", baseline: "base", updated: 200 })],
+      stored: { [path]: stored({ text: "untouched", updated: 200 }) },
+      cursor: () => undefined,
+      editedAt: () => 200,
+      clearedPaths: new Map([[pathKey(scope.server, scope.directory, path), cleared(300, "saved")]]),
+    })
+
+    expect(plan.files[path]).toMatchObject({ text: "untouched", updated: 200 })
+    expect(plan.persistedPaths).toEqual([path])
+  })
+
+  test("a save keeps a stored draft from a closed session with different text", () => {
+    const path = "src/a.ts"
+
+    const plan = planScopeFlush({
+      scope,
+      entries: [],
+      stored: { [path]: stored({ text: "closed", updated: 100 }) },
+      cursor: () => undefined,
+      editedAt: () => undefined,
+      clearedPaths: new Map([[pathKey(scope.server, scope.directory, path), cleared(200, "saved")]]),
+    })
+
+    expect(plan.files[path]).toMatchObject({ text: "closed", updated: 100 })
+    expect(plan.persistedPaths).toEqual([path])
   })
 
   test("a clear does not resurrect an older stored record", () => {
@@ -88,7 +129,7 @@ describe("planScopeFlush", () => {
       stored: { [path]: stored({ updated: 100 }) },
       cursor: () => undefined,
       editedAt: () => undefined,
-      clearedPaths: new Map([[pathKey(scope.server, scope.directory, path), 200]]),
+      clearedPaths: new Map([[pathKey(scope.server, scope.directory, path), cleared(200)]]),
     })
 
     expect(plan.files).toEqual({})
@@ -104,7 +145,7 @@ describe("planScopeFlush", () => {
       stored: {},
       cursor: () => undefined,
       editedAt: () => 250,
-      clearedPaths: new Map([[pathKey(scope.server, scope.directory, path), 200]]),
+      clearedPaths: new Map([[pathKey(scope.server, scope.directory, path), cleared(200)]]),
     })
 
     expect(plan.files[path]).toMatchObject({ text: "new", updated: 250 })
@@ -219,7 +260,7 @@ describe("planScopeHydration", () => {
       sessionKey,
       scope,
       files,
-      clearedPaths: new Map([[pathKey(scope.server, scope.directory, "cleared.ts"), 100]]),
+      clearedPaths: new Map([[pathKey(scope.server, scope.directory, "cleared.ts"), cleared(100, "gone")]]),
       runStartedAt: 1000,
       current: () => undefined,
     })
@@ -230,6 +271,20 @@ describe("planScopeHydration", () => {
     expect(plan.drafts[1]?.draft).toMatchObject({ text: "new" })
     expect(plan.drafts[1]?.draft.restored).toBeUndefined()
     expect(plan.restored).toBe(1)
+  })
+
+  test("hydrates a stored draft another session cleared with different text", () => {
+    const plan = planScopeHydration({
+      sessionKey,
+      scope,
+      files: { "kept.ts": stored({ text: "kept", updated: 100 }) },
+      clearedPaths: new Map([[pathKey(scope.server, scope.directory, "kept.ts"), cleared(200, "saved")]]),
+      runStartedAt: 1000,
+      current: () => undefined,
+    })
+
+    expect(plan.drafts.map(({ key }) => key)).toEqual([keyOf(sessionKey, "kept.ts")])
+    expect(plan.drafts[0]?.draft).toMatchObject({ text: "kept", restored: true })
   })
 
   test("keeps a newer in-memory draft", () => {
@@ -302,10 +357,24 @@ describe("collectUnsaved", () => {
       stored: { [path]: stored({ updated: 100 }) },
       sessions: [one],
       openTabs: [],
-      clearedPaths: new Map([[pathKey(scope.server, scope.directory, path), 200]]),
+      clearedPaths: new Map([[pathKey(scope.server, scope.directory, path), cleared(200)]]),
     })
 
     expect(rows).toEqual([])
+  })
+
+  test("lists a stored draft another session cleared with different text", () => {
+    const path = "src/a.ts"
+    const rows = collectUnsaved({
+      session: one,
+      entries: [],
+      stored: { [path]: stored({ text: "kept", updated: 100 }) },
+      sessions: [one],
+      openTabs: [],
+      clearedPaths: new Map([[pathKey(scope.server, scope.directory, path), cleared(200, "saved")]]),
+    })
+
+    expect(rows).toEqual([{ path, updated: 100, size: 8, closed: true }])
   })
 
   test("sorts by the latest change", () => {

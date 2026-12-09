@@ -1,10 +1,12 @@
 import { isDirtyDraft, splitDraftKey, type Draft, type DraftEntry } from "./drafts"
 import {
   draftToStored,
+  isClearedStored,
   mergeStoredDraft,
   pruneStoredDrafts,
   resolveStoredDraft,
   writeStoredDrafts,
+  type ClearedPath,
   type Drafts,
   type DraftWriteResult,
   type StoredCursor,
@@ -42,8 +44,8 @@ export interface ScopeFlushInput {
   cursor: (key: string) => StoredCursor | undefined
   /** When the key's text last changed, falling back to the draft's own `updated`. */
   editedAt: (key: string) => number | undefined
-  /** `pathKey` tombstones for saves, reloads, and discards. */
-  clearedPaths: ReadonlyMap<string, number>
+  /** The cleared text per `pathKey`, so a save or reload hides only the copy it covered. */
+  clearedPaths: ReadonlyMap<string, ClearedPath>
 }
 
 export interface ScopeFlushPlan {
@@ -98,10 +100,10 @@ export function planScopeFlush(input: ScopeFlushInput): ScopeFlushPlan {
   }
 
   for (const path of touched) {
-    const cleared = input.clearedPaths.get(pathKey(input.scope.server, input.scope.directory, path)) ?? 0
+    const cleared = input.clearedPaths.get(pathKey(input.scope.server, input.scope.directory, path))
     const stored = resolveStoredDraft(files[path], latest.get(path), cleared)
 
-    // A save, reload, or discard in one session also clears an untouched copy that another session still shows.
+    // A save or reload clears the stored copy it covered, even one another session still shows.
     if (stored !== undefined) files[path] = stored
     else delete files[path]
   }
@@ -121,7 +123,7 @@ export interface ScopeHydrationInput {
   scope: DraftScope
   /** The stored records to consider. */
   files: Readonly<Record<string, StoredDraft>>
-  clearedPaths: ReadonlyMap<string, number>
+  clearedPaths: ReadonlyMap<string, ClearedPath>
   /** Drafts stored before this time count as restored, which the banner offers to discard. */
   runStartedAt: number
   /** The current in-memory draft for a key, if any. */
@@ -155,7 +157,7 @@ export function planScopeHydration(input: ScopeHydrationInput): ScopeHydrationPl
     const cleared = input.clearedPaths.get(pathKey(input.scope.server, input.scope.directory, path))
 
     // A save that finished while storage was loading is newer than the record being hydrated.
-    if (cleared !== undefined && stored.updated <= cleared) continue
+    if (isClearedStored(cleared, stored)) continue
 
     const key = `${prefix}${fileTabId(path)}`
     const next = mergeStoredDraft(input.current(key), stored)
@@ -197,7 +199,7 @@ export interface CollectUnsavedInput {
   sessions: readonly UnsavedSession[]
   /** The tab ids this session has open, for the `closed` flag of a storage-only draft. */
   openTabs: readonly string[]
-  clearedPaths: ReadonlyMap<string, number>
+  clearedPaths: ReadonlyMap<string, ClearedPath>
 }
 
 /** The launcher's unsaved list: dirty memory first, then records that only storage has. */
@@ -260,7 +262,7 @@ export function collectUnsaved(input: CollectUnsavedInput): UnsavedDraft[] {
     if (rows.has(path) || known.has(path)) continue
 
     const cleared = input.clearedPaths.get(pathKey(session.server, directory, path))
-    if (cleared !== undefined && stored.updated <= cleared) continue
+    if (isClearedStored(cleared, stored)) continue
 
     rows.set(path, {
       path,

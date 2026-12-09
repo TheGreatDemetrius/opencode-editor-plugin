@@ -43,6 +43,7 @@ import {
   EMPTY_DRAFTS,
   PERSIST_DEBOUNCE,
   decodeDrafts,
+  type ClearedPath,
   type Drafts,
   type StoredCursor,
   type UnsavedDraft,
@@ -81,8 +82,8 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
   const cursors = new Map<string, StoredCursor>()
   /** When the text was last edited, so a non-text patch does not make a stale copy look newer. */
   const editedAt = new Map<string, number>()
-  /** When a path was cleared or saved, so an untouched copy in another session cannot restore it. */
-  const clearedPaths = new Map<string, number>()
+  /** The text a save, reload, or revert cleared, so only the stored copy it covered is hidden. */
+  const clearedPaths = new Map<string, ClearedPath>()
   const persistScopes = new Map<string, PersistScope>()
   const saveQueue = createSaveQueue()
   const watches = createWatchRegistry()
@@ -131,6 +132,8 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
   const update = (key: string, patch: Partial<Draft>) => {
     const now = Date.now()
+    // Read the text before the patch: a clear covers this copy, not every copy of the path.
+    const before = drafts[key]?.text
     // The first edit in this run makes the draft the user's own, so the restore banner no longer covers it.
     const next = "text" in patch ? { ...patch, restored: false } : patch
 
@@ -152,7 +155,8 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
         clearedPaths.delete(target)
       } else if ("text" in patch) {
         editedAt.delete(key)
-        clearedPaths.set(target, now)
+        // A clear without previous text (a reload of a clean tab) covers nothing.
+        if (before !== undefined) clearedPaths.set(target, { at: now, text: before })
       }
     }
 
@@ -237,6 +241,15 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     const result = writeScopeDrafts(writer)
 
     scope.last = writer.last
+
+    // The write already resolved every tombstone of this scope, so release their copied text.
+    if (result === "written" || result === "unchanged") {
+      const prefix = `${scopeKey(scope.server, scope.directory)}\n`
+
+      for (const key of clearedPaths.keys()) {
+        if (key.startsWith(prefix)) clearedPaths.delete(key)
+      }
+    }
 
     if (result === "failed") warnStorage()
   }

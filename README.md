@@ -79,9 +79,10 @@ resize it.
 
 - **Drafts** live in memory for tab switches and in plugin storage for restarts. Memory keeps up to 20 drafts or ~10 MB,
   oldest clean first; storage keeps up to 20 dirty drafts or ~2 MB per workspace. Dirty and in-flight drafts are kept; a
-  one-time warning appears when memory cannot make room. A save or reload deletes the stored copy, and **Discard all**
-  in the restore banner removes the restored drafts after confirming; drafts typed in this run and drafts with a save
-  in flight are kept. If storage fails, the editor keeps working in memory and shows one warning.
+  one-time warning appears when memory cannot make room. A save or reload deletes the stored copy it covered; a draft
+  another session has with different text is kept. **Discard all** in the restore banner removes the restored drafts
+  after confirming; drafts typed in this run and drafts with a save in flight are kept. If storage fails, the editor
+  keeps working in memory and shows one warning.
 - **Watches** run only while an editor view for the file is mounted, and are reference-counted per workspace and path.
 - **Saves** use the session server's `experimental.file.write` (`POST /api/experimental/fs/write`), are serialized per
   server, workspace, root, and path, and stay inside the workspace of the tab that started them.

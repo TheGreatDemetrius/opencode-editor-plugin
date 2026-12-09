@@ -105,15 +105,29 @@ export interface DraftCandidate {
   readonly stored: StoredDraft
 }
 
+/** The text a save, reload, or revert to the clean state cleared, and when. */
+export interface ClearedPath {
+  readonly at: number
+  readonly text: string
+}
+
+/**
+ * Whether a stored record is the copy a clear covered. Matching text is required so a save or revert in one session
+ * does not remove a different draft another session still has for the same path.
+ */
+export function isClearedStored(cleared: ClearedPath | undefined, stored: StoredDraft) {
+  return cleared !== undefined && stored.updated <= cleared.at && stored.text === cleared.text
+}
+
 /**
  * Picks the record a flush should keep for one path. A local candidate and the record already in storage compete by
- * text-change time, so a newer write from another window is not overwritten. A clear or save at `cleared` removes the
- * record unless something changed after it.
+ * text-change time, so a newer write from another window is not overwritten. A clear covers only the stored copy with
+ * the same text; a newer write or another session's different draft is kept.
  */
 export function resolveStoredDraft(
   current: StoredDraft | undefined,
   candidate: DraftCandidate | undefined,
-  cleared: number,
+  cleared: ClearedPath | undefined,
 ): StoredDraft | undefined {
   const newest =
     candidate !== undefined && (current === undefined || candidate.updated >= current.updated)
@@ -122,7 +136,7 @@ export function resolveStoredDraft(
         ? { updated: current.updated, stored: current }
         : undefined
 
-  return newest !== undefined && newest.updated >= cleared ? newest.stored : undefined
+  return newest === undefined || isClearedStored(cleared, newest.stored) ? undefined : newest.stored
 }
 
 /** An estimate of the JSON storage an entry takes, in UTF-16 code units. */

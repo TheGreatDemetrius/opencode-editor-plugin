@@ -7,6 +7,7 @@ import {
   decodeDrafts,
   draftFromStored,
   draftToStored,
+  isClearedStored,
   lineEndingFromStored,
   mergeStoredDraft,
   pruneStoredDrafts,
@@ -14,6 +15,7 @@ import {
   storedDraftSize,
   storedLineEnding,
   writeStoredDrafts,
+  type ClearedPath,
   type Drafts,
   type DraftWriter,
   type StoredDraft,
@@ -202,39 +204,67 @@ describe("mergeStoredDraft", () => {
   })
 })
 
+describe("isClearedStored", () => {
+  const cleared = (at: number, text = "mine"): ClearedPath => ({ at, text })
+
+  test("covers the same text at or before the clear", () => {
+    expect(isClearedStored(cleared(3), stored({ updated: 2 }))).toBe(true)
+    expect(isClearedStored(cleared(2), stored({ updated: 2 }))).toBe(true)
+  })
+
+  test("keeps a newer record", () => {
+    expect(isClearedStored(cleared(3), stored({ updated: 4 }))).toBe(false)
+  })
+
+  test("keeps a different text", () => {
+    expect(isClearedStored(cleared(3, "other"), stored({ updated: 2 }))).toBe(false)
+  })
+
+  test("keeps everything without a clear", () => {
+    expect(isClearedStored(undefined, stored({ updated: 2 }))).toBe(false)
+  })
+})
+
 describe("resolveStoredDraft", () => {
   const candidate = (updated: number, patch: Partial<StoredDraft> = {}) => ({
     updated,
     stored: stored({ updated, ...patch }),
   })
+  const cleared = (at: number, text = "mine"): ClearedPath => ({ at, text })
 
   test("takes a local draft when there is no stored record", () => {
-    expect(resolveStoredDraft(undefined, candidate(2), 0)).toEqual(stored({ updated: 2 }))
+    expect(resolveStoredDraft(undefined, candidate(2), undefined)).toEqual(stored({ updated: 2 }))
   })
 
   test("keeps a newer stored record from another window", () => {
     const current = stored({ updated: 5, text: "other" })
 
-    expect(resolveStoredDraft(current, candidate(2), 0)).toEqual(current)
+    expect(resolveStoredDraft(current, candidate(2), undefined)).toEqual(current)
   })
 
   test("writes the newer local draft", () => {
-    expect(resolveStoredDraft(stored({ updated: 1 }), candidate(3), 0)).toEqual(stored({ updated: 3 }))
+    expect(resolveStoredDraft(stored({ updated: 1 }), candidate(3), undefined)).toEqual(stored({ updated: 3 }))
   })
 
   test("a save clears the record it covered", () => {
-    expect(resolveStoredDraft(stored({ updated: 2 }), candidate(2), 3)).toBeUndefined()
-    expect(resolveStoredDraft(undefined, undefined, 3)).toBeUndefined()
+    expect(resolveStoredDraft(stored({ updated: 2 }), candidate(2), cleared(3))).toBeUndefined()
+    expect(resolveStoredDraft(undefined, undefined, cleared(3))).toBeUndefined()
+  })
+
+  test("a save keeps another session's different draft", () => {
+    expect(resolveStoredDraft(stored({ updated: 2, text: "theirs" }), undefined, cleared(3))).toEqual(
+      stored({ updated: 2, text: "theirs" }),
+    )
   })
 
   test("a save does not clear a record changed after it", () => {
     const current = stored({ updated: 5, text: "newer" })
 
-    expect(resolveStoredDraft(current, undefined, 3)).toEqual(current)
+    expect(resolveStoredDraft(current, undefined, cleared(3, "newer"))).toEqual(current)
   })
 
   test("an edit after the save keeps the draft", () => {
-    expect(resolveStoredDraft(stored({ updated: 2 }), candidate(4), 3)).toEqual(stored({ updated: 4 }))
+    expect(resolveStoredDraft(stored({ updated: 2 }), candidate(4), cleared(3))).toEqual(stored({ updated: 4 }))
   })
 })
 
