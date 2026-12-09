@@ -5,6 +5,7 @@ import { closedScopeKeys, draftKey, type Draft } from "./drafts"
 import { workspacePath } from "./file"
 import { Editor } from "./editor"
 import { Launcher } from "./launcher"
+import type { LineSelection } from "./file"
 import type { StoredCursor, UnsavedDraft } from "./persistence"
 import { resizeWidth, SPLIT_DEFAULT, SPLIT_MAIN, SPLIT_MAX, SPLIT_MIN } from "./split"
 import { toolbarStyle } from "./styles"
@@ -27,6 +28,8 @@ export interface PanelViewProps {
   hydrate: (session: MountedSession) => void
   cursor: (key: string) => StoredCursor | undefined
   setCursor: (key: string, cursor: StoredCursor | undefined) => void
+  jump: (key: string) => LineSelection | undefined
+  clearJump: (key: string) => void
   unsaved: () => UnsavedDraft[]
   discard: (path: string) => void
   restored: () => number
@@ -300,6 +303,8 @@ export function PanelView(props: PanelViewProps) {
             hydrate={() => props.hydrate(props.session())}
             cursor={() => props.cursor(value.key)}
             setCursor={(cursor) => props.setCursor(value.key, cursor)}
+            jump={() => props.jump(value.key)}
+            clearJump={() => props.clearJump(value.key)}
             sidebarOpened={panel.sidebar.opened()}
             onToggleSidebar={() => panel.sidebar.toggle()}
           />
@@ -393,6 +398,8 @@ export function PanelView(props: PanelViewProps) {
                   hydrate={() => props.hydrate(props.session())}
                   cursor={() => props.cursor(draftKey(props.session(), fileTabId(path)))}
                   setCursor={(cursor) => props.setCursor(draftKey(props.session(), fileTabId(path)), cursor)}
+                  jump={() => props.jump(draftKey(props.session(), fileTabId(path)))}
+                  clearJump={() => props.clearJump(draftKey(props.session(), fileTabId(path)))}
                   openAnother={() => setMobilePath(undefined)}
                 />
               )}

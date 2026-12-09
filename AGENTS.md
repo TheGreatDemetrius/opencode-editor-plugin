@@ -49,11 +49,13 @@ src/
   draft-scope.ts  pure workspace plans: flush, hydration, unsaved rows
   persistence.ts  durable draft schema, merge/resolve/prune, storage limits
   tabs.ts         tab ids (`file:<encoded path>` / `launcher`) and tab cache
+  links.ts        which clicked links open in the editor, and as which workspace path
+  textarea.ts     measures where a character sits in the textarea, for jumping to a linked line
   split.ts        file-list width clamping and RTL-aware resize math
   styles.ts       shared toolbar style
   launcher-nav.ts file-picker highlight math
   file.ts         text/path/size/line-ending/indent helpers
-../opencode-dev   source code
+../opencode       host (OpenCode) source code, for checking how the app behaves
 ```
 
 Pure logic lives in the non-UI modules above and is tested directly. UI components receive accessors and callbacks
@@ -90,7 +92,9 @@ be imported by `bun test` without a browser or plugin host.
   the stored copy they covered. Only one warning per failure/limit is shown. **Discard all** in the restore banner
   removes only drafts hydrated from an earlier run (`Draft.restored`) and never one with a save or reload in flight;
   per-draft discard confirms first. Storage written by an unknown schema version is never overwritten: hydration reads
-  what it can, a flush keeps changes in memory, and one warning explains why nothing is stored.
+  what it can, a flush keeps changes in memory, and one warning explains why nothing is stored. The host replaces a
+  stored field that fails its schema with the initial value, so the store opens with the lenient `DraftsStoreSchema`
+  and the plugin validates the value itself.
 - **All copy goes through i18n.** Add strings to `src/i18n/en.ts`, translate them in `src/i18n/ru.ts`, and read them
   with `ctx.t("…")`; the type check requires every English key to have a Russian one. Update the README when
   user-visible behavior changes.

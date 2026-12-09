@@ -33,6 +33,16 @@ export const DraftsSchema = Schema.Struct({
 export type StoredDraft = typeof StoredDraft.Type
 export type Drafts = typeof DraftsSchema.Type
 
+/**
+ * The schema the host's store decodes with. The host replaces a struct field that fails to decode with its initial
+ * value, so a strict schema would turn a newer `version` into 1 and one bad draft into an empty `files`, before the
+ * plugin could see either. Both fields accept anything; `isKnownDrafts` and `decodeDrafts` do the validation.
+ */
+export const DraftsStoreSchema = Schema.Struct({
+  version: Schema.Unknown,
+  files: Schema.Unknown,
+})
+
 export const EMPTY_DRAFTS: Drafts = { version: 1, files: {} }
 
 /** One row of the launcher's unsaved list. */
@@ -236,6 +246,20 @@ export function isKnownDrafts(value: unknown) {
   if (value === undefined || value === null) return true
 
   return isRecord(value) && value.version === 1
+}
+
+/**
+ * Deletes paths inside a store update. The version is checked here because an update queued before storage loaded
+ * only now sees the stored value. Returns false, changing nothing, when that value is from an unknown version.
+ */
+export function deleteStoredDrafts(stored: unknown, paths: readonly string[]) {
+  if (!isKnownDrafts(stored)) return false
+
+  if (isRecord(stored) && isRecord(stored.files)) {
+    for (const path of paths) delete stored.files[path]
+  }
+
+  return true
 }
 
 /**

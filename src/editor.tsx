@@ -1,4 +1,4 @@
-import { createMemo, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, onCleanup, onMount, Show } from "solid-js"
 import type { ParentProps } from "solid-js"
 import { usePlugin, type MountedSession, type SessionScreen } from "@opencode/plugin/gui"
 import type { definition } from "./definition"
@@ -9,12 +9,15 @@ import {
   formatSize,
   isFileMissing,
   normalizeNewlines,
+  selectionOffsets,
   textOf,
   tooLargeToLoad,
+  type LineSelection,
 } from "./file"
 import { isDirtyDraft } from "./drafts"
 import type { StoredCursor } from "./persistence"
 import { toolbarStyle } from "./styles"
+import { offsetTop } from "./textarea"
 
 export interface EditorProps {
   session: () => MountedSession
@@ -36,6 +39,9 @@ export interface EditorProps {
   /** The tab's last selection, kept in memory across remounts. */
   cursor?: () => StoredCursor | undefined
   setCursor?: (cursor: StoredCursor | undefined) => void
+  /** Lines a link asked to show; cleared once they are on screen. */
+  jump?: () => LineSelection | undefined
+  clearJump?: () => void
   /** Shown in the toolbar on narrow screens, where the file picker lives in this view rather than a tab. */
   openAnother?: () => void
   /** Whether the panel's file list is open; omit it when the panel has no inner sidebar. */
@@ -192,7 +198,33 @@ export function Editor(props: EditorProps) {
       element.selectionStart = cursor.start
       element.selectionEnd = Math.min(cursor.end, element.value.length)
     }
+
+    applyJump()
   }
+
+  // Selects the linked lines and scrolls them a third of the way down. The position is stored like any other, so a
+  // later restore keeps it.
+  const applyJump = () => {
+    const selection = props.jump?.()
+
+    // A hidden textarea has no width to wrap by; the request waits for the next restore.
+    if (!selection || !element?.isConnected || element.clientWidth === 0) return
+
+    const { start, end } = selectionOffsets(element.value, selection)
+
+    element.focus({ preventScroll: true })
+    element.setSelectionRange(start, end)
+    element.scrollLeft = 0
+    element.scrollTop = Math.max(0, offsetTop(element, start) - element.clientHeight / 3)
+    rememberCursor(element)
+    saveScroll()
+    props.clearJump?.()
+  }
+
+  // A link can name lines in the file this editor already shows.
+  createEffect(() => {
+    if (props.jump?.()) requestAnimationFrame(applyJump)
+  })
 
   const saveScroll = () => {
     scrollTimer = undefined

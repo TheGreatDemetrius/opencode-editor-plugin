@@ -141,6 +141,31 @@ export function tooLargeToLoad(
   return !loadAnyway && isLargeFile(content, threshold)
 }
 
+/** The 1-based lines a link such as `file.ts:12-20` names, and the column of `file.ts:12:5`. */
+export interface LineSelection {
+  readonly start: number
+  readonly end: number
+  readonly column?: number
+}
+
+/** The textarea offsets of those lines in LF text; numbers past the end of the file or line are clamped. */
+export function selectionOffsets(text: string, selection: LineSelection) {
+  const lines = text.split("\n")
+  const clamp = (line: number) => Math.min(Math.max(line, 1), lines.length) - 1
+  const offset = (index: number) => lines.slice(0, index).reduce((sum, line) => sum + line.length + 1, 0)
+  const first = clamp(Math.min(selection.start, selection.end))
+  const last = clamp(Math.max(selection.start, selection.end))
+
+  // A column places the caret; lines are selected whole.
+  if (selection.column !== undefined) {
+    const caret = offset(first) + Math.min(Math.max(selection.column - 1, 0), lines[first]!.length)
+
+    return { start: caret, end: caret }
+  }
+
+  return { start: offset(first), end: offset(last) + lines[last]!.length }
+}
+
 export function formatBytes(size: number | undefined) {
   if (size === undefined) return ""
   if (size >= 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(1)} MB`

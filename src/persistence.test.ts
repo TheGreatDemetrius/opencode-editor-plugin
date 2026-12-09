@@ -4,6 +4,8 @@ import type { Draft } from "./drafts"
 import {
   EMPTY_DRAFTS,
   DraftsSchema,
+  DraftsStoreSchema,
+  deleteStoredDrafts,
   decodeDrafts,
   draftFromStored,
   draftToStored,
@@ -95,6 +97,29 @@ describe("draft schema", () => {
     expect(isKnownDrafts({ version: 2, files: {} })).toBe(false)
     expect(isKnownDrafts({ files: {} })).toBe(false)
     expect(isKnownDrafts("not a store")).toBe(false)
+  })
+
+  // The host swaps a field that fails to decode for its initial value, so the store schema must reject none.
+  test("lets newer versions and bad entries through the store schema unchanged", () => {
+    for (const value of [
+      { version: 2, files: ["another shape"] },
+      { version: 1, files: { "src/bad.ts": { text: 4 }, "src/ok.ts": { text: "keep", updated: 1 } } },
+    ]) {
+      expect(Schema.decodeUnknownSync(DraftsStoreSchema)(value)).toEqual(value)
+    }
+  })
+
+  test("deletes stored paths only from a version it understands", () => {
+    const known = { version: 1, files: { a: { text: "a", updated: 1 }, b: { text: "b", updated: 1 } } }
+
+    expect(deleteStoredDrafts(known, ["a"])).toBe(true)
+    expect(Object.keys(known.files)).toEqual(["b"])
+
+    const newer = { version: 2, files: { a: "newer shape" } }
+
+    expect(deleteStoredDrafts(newer, ["a"])).toBe(false)
+    expect(newer.files).toEqual({ a: "newer shape" })
+    expect(deleteStoredDrafts({ version: 2 }, ["a"])).toBe(false)
   })
 })
 

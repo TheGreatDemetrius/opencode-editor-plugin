@@ -13,6 +13,7 @@ import {
   isLargeFile,
   LARGE_FILE_THRESHOLD,
   normalizeNewlines,
+  selectionOffsets,
   textOf,
   tooLargeToLoad,
   workspacePath,
@@ -300,5 +301,26 @@ describe("folderOf", () => {
 
   test("handles an absolute Windows path", () => {
     expect(folderOf("C:\\a\\b")).toBe("C:\\a")
+  })
+})
+
+describe("selectionOffsets", () => {
+  const text = "one\ntwo\n\nfour"
+
+  test("selects whole lines", () => {
+    expect(selectionOffsets(text, { start: 2, end: 2 })).toEqual({ start: 4, end: 7 })
+    expect(selectionOffsets(text, { start: 4, end: 2 })).toEqual({ start: 4, end: 13 })
+    expect(selectionOffsets(text, { start: 3, end: 3 })).toEqual({ start: 8, end: 8 })
+  })
+
+  test("places the caret at a column", () => {
+    expect(selectionOffsets(text, { start: 2, end: 2, column: 2 })).toEqual({ start: 5, end: 5 })
+    expect(selectionOffsets(text, { start: 2, end: 2, column: 99 })).toEqual({ start: 7, end: 7 })
+  })
+
+  test("clamps to the file", () => {
+    expect(selectionOffsets(text, { start: 0, end: 0 })).toEqual({ start: 0, end: 3 })
+    expect(selectionOffsets(text, { start: 99, end: 99 })).toEqual({ start: 9, end: 13 })
+    expect(selectionOffsets("", { start: 5, end: 5 })).toEqual({ start: 0, end: 0 })
   })
 })
