@@ -39,10 +39,11 @@ import { fileName, isFileMissing, normalizeNewlines, textOf, workspacePath } fro
 import { reloadFile, saveFile } from "./operations"
 import { PanelView } from "./panel-view"
 import {
-  DraftsSchema,
+  DraftsStoreSchema,
   EMPTY_DRAFTS,
   PERSIST_DEBOUNCE,
   decodeDrafts,
+  deleteStoredDrafts,
   isKnownDrafts,
   type ClearedPath,
   type Drafts,
@@ -60,7 +61,7 @@ const GROUP = "editor"
 interface PersistScope {
   server: string
   directory: string
-  store: Persisted<Drafts>
+  store: Persisted<typeof DraftsStoreSchema.Type>
   timer?: ReturnType<typeof setTimeout>
   /** The JSON last written, so transient draft updates do not rewrite the same value. */
   last?: string
@@ -189,7 +190,7 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
     try {
       const store = ctx.storage.store("drafts", {
-        schema: DraftsSchema,
+        schema: DraftsStoreSchema,
         initial: EMPTY_DRAFTS,
         scope: { server, directory },
       })
@@ -418,15 +419,10 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
     if (!scope) return
 
-    // A store from an unknown version keeps its records: the in-memory discard still applies, but nothing is written.
-    if (!isKnownDrafts(scope.store.value)) {
-      warnStorageNewer()
-      return
-    }
-
     // `update` waits for storage to load, so a discard before the store is ready does not replace other drafts.
+    // A store from an unknown version keeps its records: the in-memory discard still applies, but nothing is written.
     scope.store.update((stored) => {
-      delete stored.files[path]
+      if (!deleteStoredDrafts(stored, [path])) warnStorageNewer()
     })
     scope.last = undefined
   }
@@ -464,16 +460,12 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     const deletePaths = [...removedPaths].filter((path) => !remaining.has(path))
 
     if (scope && deletePaths.length > 0) {
+      // `update` waits for storage to load, so a discard before the store is ready does not replace other drafts.
       // A store from an unknown version keeps its records: the in-memory discard still applies, but nothing is written.
-      if (!isKnownDrafts(scope.store.value)) {
-        warnStorageNewer()
-      } else {
-        // `update` waits for storage to load, so a discard before the store is ready does not replace other drafts.
-        scope.store.update((stored) => {
-          for (const path of deletePaths) delete stored.files[path]
-        })
-        scope.last = undefined
-      }
+      scope.store.update((stored) => {
+        if (!deleteStoredDrafts(stored, deletePaths)) warnStorageNewer()
+      })
+      scope.last = undefined
     }
 
     // Hide the banner when no idle restored drafts remain; a busy one is still listed in the launcher.

@@ -90,7 +90,9 @@ be imported by `bun test` without a browser or plugin host.
   the stored copy they covered. Only one warning per failure/limit is shown. **Discard all** in the restore banner
   removes only drafts hydrated from an earlier run (`Draft.restored`) and never one with a save or reload in flight;
   per-draft discard confirms first. Storage written by an unknown schema version is never overwritten: hydration reads
-  what it can, a flush keeps changes in memory, and one warning explains why nothing is stored.
+  what it can, a flush keeps changes in memory, and one warning explains why nothing is stored. The host replaces a
+  stored field that fails its schema with the initial value, so the store opens with the lenient `DraftsStoreSchema`
+  and the plugin validates the value itself.
 - **All copy goes through i18n.** Add strings to `src/i18n/en.ts`, translate them in `src/i18n/ru.ts`, and read them
   with `ctx.t("…")`; the type check requires every English key to have a Russian one. Update the README when
   user-visible behavior changes.
