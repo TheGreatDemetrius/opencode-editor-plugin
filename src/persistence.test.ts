@@ -186,10 +186,16 @@ describe("mergeStoredDraft", () => {
     expect(mergeStoredDraft(current, stored({ updated: 2 }))).toBeUndefined()
   })
 
-  test("takes a stored draft that changed after the in-memory one", () => {
-    const current: Draft = { text: "newer", baseline: "old", updated: 1 }
+  test("takes a stored draft that changed after a clean in-memory one", () => {
+    const current: Draft = { text: "old", baseline: "old", updated: 1 }
 
     expect(mergeStoredDraft(current, stored({ updated: 2 }))).toEqual(draftFromStored(stored({ updated: 2 })))
+  })
+
+  test("keeps a dirty in-memory draft even when the stored one is newer", () => {
+    const current: Draft = { text: "newer", baseline: "old", updated: 1 }
+
+    expect(mergeStoredDraft(current, stored({ text: "theirs", updated: 2 }))).toBeUndefined()
   })
 
   test("does not restore a clean stored draft", () => {

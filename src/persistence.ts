@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import type { Draft } from "./drafts"
+import { isDirtyDraft, type Draft } from "./drafts"
 import type { LineEnding } from "./file"
 
 /** The line ending as it is stored: the draft keeps the compact `lf` / `crlf` / `cr` form. */
@@ -145,13 +145,16 @@ export function storedDraftSize(stored: StoredDraft) {
 }
 
 /**
- * Merges a stored draft into the in-memory one. A newer or equal in-memory draft wins, and an empty stored text never
- * replaces a non-empty one: a corrupted or half-written entry must not erase work the user just typed. Returns the draft
- * to install, or undefined when the stored entry should be ignored.
+ * Merges a stored draft into the in-memory one. A dirty in-memory draft always wins: storage keeps one record per path,
+ * so a newer stored copy can be another session's text, and replacing the user's unsaved work with it would be silent
+ * data loss. A newer or equal clean in-memory draft also wins, and an empty stored text never replaces a non-empty one:
+ * a corrupted or half-written entry must not erase work the user just typed. Returns the draft to install, or undefined
+ * when the stored entry should be ignored.
  */
 export function mergeStoredDraft(current: Draft | undefined, stored: StoredDraft): Draft | undefined {
   if (stored.baseline !== undefined && stored.text === stored.baseline) return undefined
   if (stored.text === "" && stored.baseline === undefined) return undefined
+  if (isDirtyDraft(current)) return undefined
   if (current?.text !== undefined && (current.updated ?? 0) >= stored.updated) return undefined
   if (stored.text === "" && current?.text) return undefined
 

@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, Show } from "solid-js"
+import { createSignal, For, Index, onCleanup, Show } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { createKeyed, usePlugin, type MountedSession, type SessionScreen } from "@opencode/plugin/gui"
 import { FileTree } from "@opencode/plugin/gui/file"
@@ -223,11 +223,11 @@ export function Launcher(props: LauncherProps) {
         >
           <Show when={open().length > 0}>
             <div style={{ ...hintStyle, "font-weight": 530 }}>{ctx.t("launcher.unsaved")}</div>
-            <For each={open()}>{(entry) => unsavedRow(entry)}</For>
+            <Index each={open()}>{(entry) => unsavedRow(entry())}</Index>
           </Show>
           <Show when={closed().length > 0}>
             <div style={{ ...hintStyle, "font-weight": 530 }}>{ctx.t("launcher.unsaved.closed")}</div>
-            <For each={closed()}>{(entry) => unsavedRow(entry)}</For>
+            <Index each={closed()}>{(entry) => unsavedRow(entry())}</Index>
           </Show>
         </div>
       </Show>

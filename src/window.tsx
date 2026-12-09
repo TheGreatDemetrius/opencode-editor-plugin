@@ -657,11 +657,14 @@ export const setup: Plugin.Setup<typeof definition> = (ctx) => {
     </span>
   )
 
-  const isDirty = (session: MountedSession, screen: SessionScreen, tabId: string, path: string) =>
-    isDirtyDraft(
-      drafts[draftKey(session, tabId)],
-      normalizeNewlines(textOf(screen.file.get(path)?.content) ?? ""),
-    )
+  const isDirty = (session: MountedSession, screen: SessionScreen, tabId: string, path: string) => {
+    const draft = drafts[draftKey(session, tabId)]
+    // `baseline`/`saved` already answer the question; only read and normalize the disk when both are absent.
+    const needDisk = draft?.text !== undefined && draft.baseline === undefined && draft.saved === undefined
+    const disk = needDisk ? normalizeNewlines(textOf(screen.file.get(path)?.content) ?? "") : ""
+
+    return isDirtyDraft(draft, disk)
+  }
 
   const fileTab = (path: string, screen: SessionScreen, missing: boolean) => {
     const id = fileTabId(path)

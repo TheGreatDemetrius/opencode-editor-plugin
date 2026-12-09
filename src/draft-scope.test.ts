@@ -301,6 +301,21 @@ describe("planScopeHydration", () => {
     expect(plan.drafts).toEqual([])
     expect(plan.restored).toBe(0)
   })
+
+  test("keeps a dirty in-memory draft instead of a newer stored copy", () => {
+    const key = keyOf(sessionKey, "dirty.ts")
+    const plan = planScopeHydration({
+      sessionKey,
+      scope,
+      files: { "dirty.ts": stored({ text: "other session", updated: 200 }) },
+      clearedPaths: new Map(),
+      runStartedAt: 1000,
+      current: (candidate) => (candidate === key ? { text: "mine", baseline: "base", updated: 100 } : undefined),
+    })
+
+    expect(plan.drafts).toEqual([])
+    expect(plan.restored).toBe(0)
+  })
 })
 
 describe("collectUnsaved", () => {

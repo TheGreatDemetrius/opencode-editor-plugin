@@ -82,7 +82,9 @@ resize it.
   one-time warning appears when memory cannot make room. A save or reload deletes the stored copy it covered; a draft
   another session has with different text is kept. **Discard all** in the restore banner removes the restored drafts
   after confirming; drafts typed in this run and drafts with a save in flight are kept. If storage fails, the editor
-  keeps working in memory and shows one warning.
+  keeps working in memory and shows one warning. Stored drafts are the text you typed, kept in OpenCode's local plugin
+  storage; they are not encrypted or uploaded. Edits to files that normally hold secrets (`.env`, keys) are stored the
+  same way while they are unsaved; save, reload, or discard the draft to remove the stored copy.
 - **Watches** run only while an editor view for the file is mounted, and are reference-counted per workspace and path.
 - **Saves** use the session server's `experimental.file.write` (`POST /api/experimental/fs/write`), are serialized per
   server, workspace, root, and path, and stay inside the workspace of the tab that started them.
