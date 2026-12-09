@@ -11,7 +11,7 @@ import {
   writeScopeDrafts,
   type ScopeWriteInput,
 } from "./draft-scope"
-import { EMPTY_DRAFTS, type Drafts, type StoredDraft } from "./persistence"
+import { EMPTY_DRAFTS, PERSIST_SIZE_LIMIT, type Drafts, type StoredDraft } from "./persistence"
 import { fileTabId } from "./tabs"
 
 const scope = { server: "server", directory: "/work" }
@@ -108,6 +108,28 @@ describe("planScopeFlush", () => {
     })
 
     expect(plan.files[path]).toMatchObject({ text: "new", updated: 250 })
+  })
+
+  test("drops an oversized draft without evicting the older ones", () => {
+    const oldPath = "src/old.ts"
+    const bigPath = "src/big.ts"
+    const oldKey = keyOf("server\nold", oldPath)
+    const bigKey = keyOf("server\nbig", bigPath)
+
+    const plan = planScopeFlush({
+      scope,
+      entries: [
+        entry(oldKey, { text: "kept", baseline: "base", updated: 1 }),
+        entry(bigKey, { text: "x".repeat(PERSIST_SIZE_LIMIT), baseline: "base", updated: 2 }),
+      ],
+      stored: {},
+      cursor: () => undefined,
+      editedAt: (key) => (key === bigKey ? 2 : 1),
+      clearedPaths: new Map(),
+    })
+
+    expect(plan.persistedPaths).toEqual([oldPath])
+    expect(plan.droppedPaths).toEqual([bigPath])
   })
 
   test("keeps the cursor of the copy storage takes", () => {

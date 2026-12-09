@@ -82,9 +82,11 @@ be imported by `bun test` without a browser or plugin host.
 - **Watches are reference-counted** per server/root/path (`createWatchRegistry`). Sync on first retain, unwatch when the
   last view releases. A tab can close without mounting, so closing must call `releaseOwner`.
 - **Limits are deliberate:** in memory 20 drafts / ~10 MB (clean first, never dirty or in-flight); in storage
-  20 drafts / ~2 MB per workspace, written after a 700 ms debounce. Saved/reloaded/discarded drafts clear their stored
-  copy. Only one warning per failure/limit is shown. **Discard all** in the restore banner removes only drafts hydrated
-  from an earlier run (`Draft.restored`) and never one with a save or reload in flight; per-draft discard confirms first.
+  20 drafts / ~2 MB per workspace, written after a 700 ms debounce. A draft that exceeds the size cap on its own is
+  dropped before older ones are pruned, so one huge draft cannot evict the rest. Saved/reloaded/discarded drafts clear
+  their stored copy. Only one warning per failure/limit is shown. **Discard all** in the restore banner removes only
+  drafts hydrated from an earlier run (`Draft.restored`) and never one with a save or reload in flight; per-draft discard
+  confirms first.
 - **All copy goes through i18n.** Add strings to `src/i18n/en.ts`, translate them in `src/i18n/ru.ts`, and read them
   with `ctx.t("…")`; the type check requires every English key to have a Russian one. Update the README when
   user-visible behavior changes.

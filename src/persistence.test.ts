@@ -268,4 +268,42 @@ describe("pruneStoredDrafts", () => {
 
     expect(pruneStoredDrafts({ old, fresh }, { maxFiles: 10, maxSize })).toEqual({ fresh })
   })
+
+  test("keeps the older drafts when the newest one is larger than the cap", () => {
+    const old = stored({ text: "old", baseline: "base", updated: 1 })
+    const big = stored({ text: "x".repeat(100), updated: 2 })
+    const maxSize = storedDraftSize(old) + 10
+
+    expect(pruneStoredDrafts({ old, big }, { maxFiles: 10, maxSize })).toEqual({ old })
+  })
+
+  test("drops every oversized draft and keeps the ones that fit", () => {
+    const old = stored({ text: "old", baseline: "base", updated: 1 })
+    const firstBig = stored({ text: "x".repeat(100), updated: 2 })
+    const secondBig = stored({ text: "y".repeat(100), updated: 3 })
+    const maxSize = storedDraftSize(old) + 10
+
+    expect(pruneStoredDrafts({ old, firstBig, secondBig }, { maxFiles: 10, maxSize })).toEqual({ old })
+  })
+
+  test("applies the file cap to the drafts that fit", () => {
+    const big = stored({ text: "x".repeat(100), updated: 4 })
+    const oldest = stored({ text: "old", baseline: "base", updated: 1 })
+    const middle = stored({ text: "mid", baseline: "base", updated: 2 })
+    const newest = stored({ text: "new", baseline: "base", updated: 3 })
+    const maxSize = storedDraftSize(oldest) + storedDraftSize(middle) + 10
+    const files = { big, oldest, middle, newest }
+
+    expect(pruneStoredDrafts(files, { maxFiles: 2, maxSize })).toEqual({ middle, newest })
+  })
+
+  test("keeps a draft exactly at the size cap", () => {
+    const exact = stored({ text: "x".repeat(100), updated: 1 })
+
+    expect(pruneStoredDrafts({ exact }, { maxFiles: 10, maxSize: storedDraftSize(exact) })).toEqual({ exact })
+  })
+
+  test("keeps an empty set empty", () => {
+    expect(pruneStoredDrafts({})).toEqual({})
+  })
 })

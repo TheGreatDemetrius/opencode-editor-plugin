@@ -146,7 +146,8 @@ export function mergeStoredDraft(current: Draft | undefined, stored: StoredDraft
 
 /**
  * Keeps the newest drafts under the file and size caps. Clean entries cannot reach here (`draftToStored` drops them),
- * so the oldest draft is dropped first.
+ * so the oldest draft is dropped first. A draft that exceeds the size cap on its own is dropped before that: it can
+ * never be stored, and pruning oldest-first would let it evict every older draft before it is dropped itself.
  */
 export function pruneStoredDrafts(
   files: Readonly<Record<string, StoredDraft>>,
@@ -157,10 +158,18 @@ export function pruneStoredDrafts(
   const entries = Object.entries(files)
   const dropped = new Set<string>()
 
-  let size = entries.reduce((total, [, stored]) => total + storedDraftSize(stored), 0)
-  let count = entries.length
+  const kept = entries.filter(([path, stored]) => {
+    if (storedDraftSize(stored) <= maxSize) return true
 
-  for (const [path, stored] of entries.slice().sort((a, b) => (a[1].updated ?? 0) - (b[1].updated ?? 0))) {
+    dropped.add(path)
+
+    return false
+  })
+
+  let size = kept.reduce((total, [, stored]) => total + storedDraftSize(stored), 0)
+  let count = kept.length
+
+  for (const [path, stored] of kept.slice().sort((a, b) => (a[1].updated ?? 0) - (b[1].updated ?? 0))) {
     if (count <= maxFiles && size <= maxSize) break
 
     dropped.add(path)
